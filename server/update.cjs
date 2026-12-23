@@ -14,7 +14,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const VERSION = "2.1.0";
+const VERSION = "2.1.1";
 const ROOT = path.join(__dirname, "..");
 
 // Имя JSON-файла с настройками обновления (desktop-version.json).
@@ -23,6 +23,8 @@ const CONFIG_FILE = path.join(ROOT, "desktop-version.json");
 // Список файлов, которые обновляются по этому механизму (как в contractor_v14).
 const FILES = [
   "start.bat",
+  "start-debug.bat",
+  "start-foreground.bat",
   "package.json",
   "README.md",
   "server/pdfium.cjs",
