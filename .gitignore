@@ -1,0 +1,10 @@
+# Локальные бэкапы и артефакты — не публикуются
+*.bak
+*.bak-*
+index.html.bak-*
+
+# Материалы работы (не входят в приложение)
+СОХРАНЕНИЕ.md
+desktop-version.json.bak
+server/*.bak
+public/*.bak

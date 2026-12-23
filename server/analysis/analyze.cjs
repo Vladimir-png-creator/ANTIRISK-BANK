@@ -1,0 +1,519 @@
+"use strict";
+
+// Расчёт ключевых показателей и выявление рисков по проводкам.
+// Логика соответствует образцу «Отчёт о проверке банковской выписки» (Bank Analyzer).
+//
+// Аномалии возвращаются как объекты:
+//   { level, risk, text, reason, detail }
+//   level  — critical | warning | info | stub (уровень отображения)
+//   risk   — «Критический» | «Высокий» | «Средний» | «Инфо» (градация карты рисков)
+//   text   — заголовок признака
+//   reason — почему это риск и что требуется (всегда «основание для проверки, а не факт»)
+//   detail — фактическая сводка по данным выписки (если вычислима)
+// stub-признаки (задел) требуют внешних источников и отдельно помечаются.
+
+const RUBS = (n) => Math.round(n * 100) / 100;
+const { categorize } = require("./categorize.cjs");
+const { categorizeOp } = require("./categorize.cjs");
+const { buildConclusion } = require("./report.cjs");
+
+// Стандартная оговорка о статусе признака (основание для проверки, а не факт).
+const NOTE = "основание для проверки, а не факт — требует обязательной перепроверки и подтверждения";
+
+function anom(level, risk, text, reason, detail) {
+  return { level, risk, text, reason, detail };
+}
+
+function analyze(ops, ownAccount, header) {
+  const credit = ops.filter((o) => o.direction === "credit");
+  const debit = ops.filter((o) => o.direction === "debit");
+
+  const sumCredit = RUBS(credit.reduce((a, o) => a + o.amount, 0));
+  const sumDebit = RUBS(debit.reduce((a, o) => a + o.amount, 0));
+
+  // Контрагенты (по названию+ИНН)
+  const counterps = buildCounterpartyStats(ops);
+
+  // Поступления и списания по месяцам
+  const byMonth = monthlySeries(ops);
+  // Обзор по годам
+  const byYear = yearlySeries(ops);
+
+  // Категоризация операций
+  const cat = categorize(ops);
+  const noDescriptionOps = ops.filter((o) => !(o.purpose || "").trim());
+  // Комиссии банка (сумма операций категории "bank")
+  const bankCat = cat.byCategory.find((c) => c.id === "bank");
+  const commissions = bankCat ? RUBS(bankCat.debit + bankCat.credit) : 0;
+
+  // Очищенная выручка — реальные поступления от деятельности (продажи товаров/услуг,
+  // эквайринг, взносы наличными), без технических зачислений (переводы между своими
+  // счетами, займы/кредиты и их возвраты, агентские/транзитные, возвраты средств).
+  const cleanedRevenue = splitCleanedRevenue(ops);
+
+  const kpi = {
+    creditTotal: sumCredit,
+    debitTotal: sumDebit,
+    turnover: RUBS(sumCredit + sumDebit),
+    netResult: RUBS(sumCredit - sumDebit),
+    opsCount: ops.length,
+    creditOps: credit.length,
+    debitOps: debit.length,
+    counterparties: counterps.credit.size + counterps.debit.size,
+    avgCredit: credit.length ? RUBS(sumCredit / credit.length) : 0,
+    avgDebit: debit.length ? RUBS(sumDebit / debit.length) : 0,
+    avgOperation: ops.length ? RUBS((sumCredit + sumDebit) / ops.length) : 0,
+    cleanedRevenue: RUBS(cleanedRevenue.sum),
+    cleanedRevenueOps: cleanedRevenue.ops,
+    cleanedRevenueShare: sumCredit ? RUBS((cleanedRevenue.sum / sumCredit) * 100) : 0,
+    cashShareInCleaned: cleanedRevenue.sum ? RUBS((cleanedRevenue.cash / cleanedRevenue.sum) * 100) : 0,
+    commissions,
+    noDescription: noDescriptionOps.length,
+    byMonth,
+    byYear,
+  };
+
+  const anomalies = {
+    critical: [],
+    warning: [],
+    info: [],
+    stub: [],
+  };
+  const A = (level, risk, text, reason, detail) => anomalies[level].push(anom(level, risk, text, reason, detail));
+
+  // -------------------- Компьютируемые признаки (по данным выписки) --------------------
+
+  // 1. Транзит: парное поступление→списание в окне 1–3 дня у одного контрагента (70–110%).
+  {
+    // Группируем списания по контрагенту (название+ИНН).
+    const outByCtr = {};
+    for (const o of debit) {
+      const k = key(o);
+      (outByCtr[k] = outByCtr[k] || []).push(o);
+    }
+    // Для каждого поступления ищем соответствующее списание тому же контрагенту
+    // в течение 0–3 дней, сумма 70–110% от поступления.
+    const transit = [];
+    for (const c of credit) {
+      const k = key(c);
+      const outs = outByCtr[k] || [];
+      if (!outs.length) continue;
+      const cDate = c.date;
+      for (const o of outs) {
+        const d = daysDiff(cDate, o.date);
+        if (d < 0 || d > 3) continue;
+        const ratio = o.amount / (c.amount || 1);
+        if (ratio >= 0.7 && ratio <= 1.1) {
+          transit.push({ counterparty: c.counterparty, sum: c.amount, dayGap: d });
+          break; // одно соответствие на поступление
+        }
+      }
+    }
+    if (transit.length > 0) {
+      const sum = RUBS(transit.reduce((a, t) => a + t.sum, 0));
+      A(
+        "warning", "Высокий", "Транзит (приход→уход 1–3 дня)",
+        `Сопоставимые поступления и списания одних контрагентов за 1–3 дня могут означать прогон средств. ${NOTE}.`,
+        `${transit.length} сопоставлений на ${fmtMoney(sum)} ₽`
+      );
+    }
+  }
+
+  // 2. Дробление под порог контроля (400–599 тыс, прижатые к 600 тыс / 115-ФЗ).
+  {
+    const near = debit.filter((o) => o.amount >= 400000 && o.amount < 600000);
+    // Группируем по контрагенту+дню
+    const g = {};
+    for (const o of near) {
+      const k = `${o.date}|${key(o)}`;
+      (g[k] = g[k] || { ops: [], name: o.counterparty, inn: o.counterpartyInn }).ops.push(o);
+    }
+    const clusters = Object.values(g).filter((v) => v.ops.length >= 2);
+    if (clusters.length > 0) {
+      const first = clusters[0];
+      const sum = RUBS(first.ops.reduce((a, o) => a + o.amount, 0));
+      A(
+        "critical", "Критический", "Дробление под порог 115-ФЗ",
+        `Несколько платежей по 400–599 тыс ₽ одному получателю за короткий срок прижаты к порогу контроля 600 тыс ₽. ${NOTE}.`,
+        `выявлено у ${clusters.length} контрагентов; напр. «${first.name}» сумма ${fmtMoney(sum)} ₽`
+      );
+    }
+  }
+
+  // 3. Займы без возврата.
+  {
+    const LOAN_RE = /выдача займа|предостав.*займ|предоставлени.*займ|заем\b|заём\b|выдан.*займ/i;
+    const loans = debit.filter((o) => LOAN_RE.test(o.purpose || ""));
+    if (loans.length) {
+      // Есть ли возвраты займов (поступления с маркером возврата) тем же контрагентам.
+      const loanCtrKeys = new Set(loans.map((o) => key(o)));
+      const returns = credit.filter((o) => /возврат займа|возврат.*займ|погашен.*займ|возврат.*кредит/i.test(o.purpose || "") && loanCtrKeys.has(key(o)));
+      if (returns.length === 0 || returns.length < loans.length) {
+        const sum = RUBS(loans.reduce((a, o) => a + o.amount, 0));
+        A(
+          "warning", "Высокий", "Займы без возврата",
+          `Выдача займов физическим лицам/молодым организациям без видимых обратных поступлений. ${NOTE}.`,
+          `займы на ${fmtMoney(sum)} ₽ (${loans.length} оп.), обратных возвратов: ${returns.length}`
+        );
+      } else {
+        A(
+          "info", "Средний", "Займовые операции",
+          `Обороты по займам присутствуют; проверяется полнота возвратов. ${NOTE}.`,
+          `${loans.length} оп. на ${fmtMoney(sum)} ₽`
+        );
+      }
+    }
+  }
+
+  // 4. Круглые суммы (кратные 100 000).
+  {
+    const roundOps = ops.filter((o) => o.amount >= 100000 && o.amount % 100000 === 0);
+    const roundSum = RUBS(roundOps.reduce((a, o) => a + o.amount, 0));
+    const share = kpi.turnover ? (roundSum / kpi.turnover) * 100 : 0;
+    if (roundOps.length > 0) {
+      A(
+        "info", "Средний", "Круглые суммы",
+        `Платежи ровными суммами («за консультационные услуги» и т.п.) — повод запросить первичные документы. ${NOTE}.`,
+        `${roundOps.length} оп. на ${fmtMoney(roundSum)} ₽ (${share.toFixed(1)}% оборота)`
+      );
+    }
+  }
+
+  // 5. Нетипичная сумма у контрагента (>5× средней для него).
+  {
+    const perCtr = aggregateByCounterparty(debit);
+    const unusual = [];
+    for (const [, v] of perCtr) {
+      if (v.ops < 3) continue;
+      const avg = v.sum / v.ops;
+      const big = v.list.find((o) => o.amount > avg * 5 && o.amount > 100000);
+      if (big && v.list.length >= 3) unusual.push(`${v.name}: 1 платеж ${fmtMoney(big.amount)} ₽ при средней ~${fmtMoney(avg)} ₽`);
+    }
+    for (const u of unusual.slice(0, 5)) {
+      A("info", "Средний", "Нетипичная сумма у контрагента",
+        `Резко отличающаяся сумма по одному контрагенту может указывать на разовую схему. ${NOTE}.`, u);
+    }
+  }
+
+  // 6. Околонулевой остаток при большом обороте (средства не накапливаются).
+  {
+    const net = RUBS(sumCredit - sumDebit);
+    if (kpi.turnover > 1_000_000 && Math.abs(net) < kpi.turnover * 0.01) {
+      A("warning", "Высокий", "Околонулевой чистый поток",
+        `Поступления и списания практически равны, средства на счёте не накапливаются. ${NOTE}.`,
+        `чистый результат ${fmtMoney(net)} ₽ при обороте ${fmtMoney(kpi.turnover)} ₽`);
+    }
+  }
+
+  // 7. Платежи за третьих лиц.
+  {
+    const thirdParty = ops.filter((o) => /за третьих лиц|за 3-х лиц|по письму|по поручению|за третье лицо/i.test(o.purpose || ""));
+    if (thirdParty.length > 0) {
+      const s = RUBS(thirdParty.reduce((a, o) => a + o.amount, 0));
+      A("critical", "Критический", "Платежи за третьих лиц",
+        `Деньги должника гасят обязательства других лиц — возможен вывод или кредитование аффилированных структур. ${NOTE}.`,
+        `${thirdParty.length} оп. на ${fmtMoney(s)} ₽`);
+    }
+  }
+
+  // 8. Разовые контрагенты с крупной суммой.
+  {
+    const oneOff = [];
+    const countByCtr = {};
+    const sumByCtr = {};
+    const innByCtr = {};
+    for (const o of ops) {
+      if (!o.counterparty) continue;
+      const k = key(o);
+      countByCtr[k] = (countByCtr[k] || 0) + 1;
+      sumByCtr[k] = (sumByCtr[k] || 0) + o.amount;
+      if (!innByCtr[k] && o.counterpartyInn) innByCtr[k] = o.counterpartyInn;
+    }
+    for (const k of Object.keys(countByCtr)) {
+      if (countByCtr[k] === 1 && sumByCtr[k] > 100000) oneOff.push({ name: k.split("|")[0], inn: innByCtr[k] || null });
+    }
+    if (oneOff.length > 0) {
+      const detail = oneOff.slice(0, 3).map((r) => (r.inn ? `${r.name}, ИНН ${r.inn}` : r.name)).join("; ");
+      A("info", "Средний", "Разовые контрагенты с крупной суммой",
+        `Единовременный крупный платёж контрагенту без истории отношений. ${NOTE}.`,
+        `${oneOff.length} (${detail}${oneOff.length > 3 ? `, …` : ""})`);
+    }
+  }
+
+  // 9. Операции в выходные.
+  {
+    const weekend = ops.filter((o) => isWeekend(o.date));
+    if (weekend.length > 0) {
+      A("info", "Инфо", "Операции в выходные",
+        `Проведение операций в нерабочие дни может быть признаком нестандартных расчётов. ${NOTE}.`, `${weekend.length} оп.`);
+    }
+  }
+
+  // 10. Концентрация потока на 1–2 контрагентах.
+  {
+    const topByCredit = topCounterparties(credit, 2);
+    const topByDebit = topCounterparties(debit, 2);
+    const condC = topByCredit.reduce((a, v) => a + v.sum, 0) / (sumCredit || 1);
+    const condD = topByDebit.reduce((a, v) => a + v.sum, 0) / (sumDebit || 1);
+    if (condC > 0.6 || condD > 0.6) {
+      const fmt = (arr, total) => arr.map((v) => `${v.name} (${v.inn || "—"}) — ${total ? (v.sum / total * 100).toFixed(0) : 0}%`).join("; ");
+      const creditDetail = topByCredit.length ? `поступления: ${fmt(topByCredit, sumCredit)}` : "";
+      const debitDetail = topByDebit.length ? `списания: ${fmt(topByDebit, sumDebit)}` : "";
+      const details = [creditDetail, debitDetail].filter(Boolean).join("; ");
+      A("warning", "Высокий", "Концентрация потока",
+        `Львиная доля оборотов идёт через 1–2 контрагентов — возможна аффилированность или искусственное перераспределение средств. ${NOTE}.`,
+        `топ-2 по поступлениям — ${(condC * 100).toFixed(0)}%, по списаниям — ${(condD * 100).toFixed(0)}%. ${details}`);
+    }
+  }
+
+  // 11. Высокая доля наличных в поступлениях.
+  {
+    const cashShare = kpi.cashShareInCleaned || 0;
+    if (cashShare > 20) {
+      A("warning", "Высокий", "Высокая доля наличных",
+        `Значительная часть выручки поступает наличными без документального подтверждения источников. ${NOTE}.`,
+        `${cashShare.toFixed(1)}% очищенной выручки`);
+    }
+  }
+
+  // 12. Следы имущества (косвенный признак наличия активов).
+  {
+    const assetOps = ops.filter((o) => /госпошлин|пошлин.*регистрац|регистрационн|налог на имущество|транспортный налог|земельн.*налог|инвентар|регистрация.*транспорт/i.test(o.purpose || ""));
+    if (assetOps.length > 0) {
+      const s = RUBS(assetOps.reduce((a, o) => a + o.amount, 0));
+      A("info", "Средний", "Следы имущества (активы)",
+        `Платежи, связанные с регистрацией или налогами на имущество/транспорт, указывают на возможное наличие активов — требуют отдельной проверки. ${NOTE}.`,
+        `${assetOps.length} оп. на ${fmtMoney(s)} ₽`);
+    }
+  }
+
+  // 13. Несоответствие назначения платежа профилю (базовая версия).
+  {
+    const notGoodsDebit = cat.byCategory.filter((c) => c.id === "other" || c.id === "transfers").reduce((a, c) => a + c.debit, 0);
+    const debitShare = sumDebit ? (notGoodsDebit / sumDebit) * 100 : 0;
+    // При большом обороте и значительной доле «прочих»/«переводов» среди расходов
+    // при поступлениях в основном товарах/эквайринге — возможно несоответствие.
+    const creditGoods = cat.byCategory.filter((c) => c.id === "goods" || c.id === "ekvairing").reduce((a, c) => a + c.credit, 0);
+    const creditShare = sumCredit ? (creditGoods / sumCredit) * 100 : 0;
+    if (debitShare > 40 && creditShare > 50) {
+      A("info", "Средний", "Несоответствие назначения профилю",
+        `Поступления в основном за профильный товар/услуги, а списания заметно уходят в «прочее»/«переводы», не связанные с профилем бизнеса. ${NOTE}.`,
+        `расходы вне профиля — ${debitShare.toFixed(0)}% списаний`);
+    }
+  }
+
+  // 14. Пробелы и дубли данных (целостность выписки).
+  {
+    const seen = new Map();
+    let dups = 0;
+    for (const o of ops) {
+      const k = `${o.date}|${o.amount}|${key(o)}|${o.direction}`;
+      seen.set(k, (seen.get(k) || 0) + 1);
+    }
+    for (const v of seen.values()) if (v > 1) dups += v - 1;
+    // Пропуски дат между первой и последней проводкой (по календарю внутри периода — упрощённо).
+    if (dups > 0) {
+      A("info", "Инфо", "Дубли операций в выписке",
+        `Повторяющиеся проводки могут искажать итоговые обороты. ${NOTE}.`,
+        `найдено ${dups} подозрительных дублей`);
+    }
+  }
+
+  // 10. Топ контрагентов (поступления и списания) — для отчёта
+  const topCredit = topCounterparties(credit, 10);
+  const topDebit = topCounterparties(debit, 12);
+
+  // -------------------- Признаки-заделы (требуют внешних данных) --------------------
+  // Отображаются как «не вычисляются автоматически» — требуется внешний источник.
+  const stub = [
+    anom("stub", "Критический", "Контрагенты-однодневки",
+      "Необходима сверка с ЕГРЮЛ: дата регистрации/ликвидации получателя, банкротство, негативные перечни (база ЦБ). Автоматически по выписке не определяется.", null),
+    anom("stub", "Высокий", "Платежи выше выручки получателя",
+      "Требуется годовая бухгалтерская отчётность получателя для сравнения с платежами. Автоматически по выписке не определяется.", null),
+    anom("stub", "Высокий", "Расчёты с нерезидентами / рискованными юрисдикциями",
+      "Требуются код валютной операции, ИНН нерезидента и страна регистрации. Автоматически по выписке не определяется.", null),
+    anom("stub", "Высокий", "Всплеск списаний перед банкротством",
+      "Требуются внешние события (заявление о банкротстве). Автоматически по выписке не определяется.", null),
+    anom("stub", "Средний", "Платежи в далёкие неграничащие регионы",
+      "Требуются адреса контрагентов из ЕГРЮЛ и оценка их «неблагополучия». Автоматически по выписке не определяется.", null),
+    anom("stub", "Высокий", "Криптовалюта / P2P / «серые» перечни",
+      "Требуются внешние перечни (криптобиржи, P2P, серые списки). Автоматически по выписке не определяется.", null),
+  ];
+  anomalies.stub.push(...stub);
+
+  // -------------------- Оценка уровня риска --------------------
+  // Веса по градации: критический +50, высокий +20, средний +8, инфо +3.
+  // Сумма весов компьютерных признаков → балл → уровень риск-плашки.
+  const RISK_WEIGHT = { 'Критический': 50, 'Высокий': 20, 'Средний': 8, 'Инфо': 3 };
+  const RISK_THRESHOLDS = { high: 40, medium: 10 };
+  const allComputer = [
+    ...(anomalies.critical || []),
+    ...(anomalies.warning || []),
+    ...(anomalies.info || []),
+  ];
+  const riskScore = Math.round(allComputer.reduce((s, x) => s + (RISK_WEIGHT[x.risk] || 0), 0));
+  const riskLevel = riskScore >= RISK_THRESHOLDS.high ? 'Высокий' : riskScore >= RISK_THRESHOLDS.medium ? 'Средний' : 'Низкий';
+  const riskFactors = allComputer.map((x) => ({ risk: x.risk, text: x.text, weight: RISK_WEIGHT[x.risk] || 0 }));
+  const riskCounts = {
+    critical: anomalies.critical.length,
+    high: anomalies.warning.length,
+    medium: anomalies.info.filter((x) => x.risk === 'Средний').length,
+    info: anomalies.info.filter((x) => x.risk === 'Инфо').length,
+  };
+
+  return {
+    kpi,
+    anomalies,
+    risk: { level: riskLevel, score: riskScore, counts: riskCounts, weights: RISK_WEIGHT, thresholds: RISK_THRESHOLDS, factors: riskFactors },
+    topCredit,
+    topDebit,
+    structure: {
+      byCategory: cat.byCategory,
+      creditByCategory: cat.creditByCategory,
+      debitByCategory: cat.debitByCategory,
+    },
+    conclusion: buildConclusion(kpi, cat, ops.length),
+    cleanedRevenue: {
+      sum: cleanedRevenue.sum,
+      ops: cleanedRevenue.ops,
+      cash: cleanedRevenue.cash,
+      inOps: cleanedRevenue.inOps.map((x) => ({ ...x.op, category: x.category })),
+      excludedOps: cleanedRevenue.excludedOps.map((x) => ({ ...x.op, category: x.category, reason: x.reason })),
+    },
+  };
+}
+
+function key(o) {
+  return `${o.counterparty}|${o.counterpartyInn || ""}`;
+}
+
+function daysDiff(d1, d2) {
+  // DD.MM.YYYY
+  const p = (s) => s && /^\d{2}\.\d{2}\.\d{4}$/.test(s) ? new Date(+s.slice(6), +s.slice(3, 5) - 1, +s.slice(0, 2)) : null;
+  const a = p(d1), b = p(d2);
+  if (!a || !b) return 9999;
+  return Math.round((b - a) / 86400000);
+}
+
+function splitCleanedRevenue(ops) {
+  const inOps = [];
+  const excludedOps = [];
+  for (const o of ops) {
+    if (o.direction !== "credit") continue;
+    const c = categorizeOp(o);
+    // Собственные счета, займы, транзит, агентские, возвраты — не выручка.
+    const purpose = o.purpose || "";
+    const techRe = /сво[йя] (?:счет|счета)|между сво|собственн[ыо][йм].*счет|на (?:мой|наш) счет|возврат займа|предостав.*зай|заем\b|заём\b|займ|погашен.*займ|выдача займа|внутрибанк|межбанк|за третьих лиц|за 3-х лиц|\bвозврат\b/i;
+    const isTech = techRe.test(purpose);
+    if (isTech) {
+      excludedOps.push({ op: o, category: c, reason: "Техническая операция (внутри банка / займы / транзит / возвраты)" });
+      continue;
+    }
+    if (c === "goods" || c === "ekvairing" || c === "cash") {
+      inOps.push({ op: o, category: c });
+    } else {
+      excludedOps.push({ op: o, category: c, reason: "Категория не относится к выручке (не товары/услуги, не эквайринг, не наличные)" });
+    }
+  }
+  const sum = RUBS(inOps.reduce((a, x) => a + x.op.amount, 0));
+  const cash = RUBS(inOps.filter((x) => x.category === "cash").reduce((a, x) => a + x.op.amount, 0));
+  return { inOps, excludedOps, sum, ops: inOps.length, cash };
+}
+
+function buildCounterpartyStats(ops) {
+  const credit = new Map();
+  const debit = new Map();
+  for (const o of ops) {
+    const k = key(o);
+    const target = o.direction === "credit" ? credit : debit;
+    if (!o.counterparty) continue;
+    if (!target.has(k)) target.set(k, { name: o.counterparty, inn: o.counterpartyInn, ops: 0, sum: 0 });
+    const v = target.get(k);
+    v.ops++;
+    v.sum = RUBS(v.sum + o.amount);
+  }
+  return { credit, debit };
+}
+
+function aggregateByCounterparty(ops) {
+  const m = new Map();
+  for (const o of ops) {
+    if (!o.counterparty) continue;
+    const k = key(o);
+    if (!m.has(k)) m.set(k, { name: o.counterparty, sum: 0, ops: 0, list: [] });
+    const v = m.get(k);
+    v.sum += o.amount;
+    v.ops++;
+    v.list.push(o);
+  }
+  return m;
+}
+
+function yearlySeries(ops) {
+  const years = {};
+  for (const o of ops) {
+    if (!o.date) continue;
+    const y = o.date.slice(6);
+    const mo = o.date.slice(3, 5);
+    years[y] = years[y] || { year: y, credit: 0, debit: 0, ops: 0, mset: new Set() };
+    years[y].ops++;
+    years[y].mset.add(mo);
+    o.direction === "credit" ? (years[y].credit = RUBS(years[y].credit + o.amount)) : (years[y].debit = RUBS(years[y].debit + o.amount));
+  }
+  const arr = Object.values(years).sort((a, b) => (a.year < b.year ? -1 : 1));
+  for (const y of arr) {
+    y.net = RUBS(y.credit - y.debit);
+    y.months = y.mset.size;
+    delete y.mset;
+  }
+  return arr;
+}
+
+function monthlySeries(ops) {
+  const months = {};
+  for (const o of ops) {
+    if (!o.date) continue;
+    const m = o.date.slice(3);
+    months[m] = months[m] || { credit: 0, debit: 0, ops: 0 };
+    months[m].ops++;
+    o.direction === "credit" ? (months[m].credit = RUBS(months[m].credit + o.amount)) : (months[m].debit = RUBS(months[m].debit + o.amount));
+  }
+  return Object.entries(months)
+    .sort(([a], [b]) => numKey(a) - numKey(b))
+    .map(([m, v]) => ({ month: m, ...v }));
+}
+
+function numKey(mmyyyy) {
+  const [mm, yyyy] = mmyyyy.split(".").map(Number);
+  return yyyy * 100 + mm;
+}
+
+function topCounterparties(ops, limit) {
+  const m = new Map();
+  for (const o of ops) {
+    if (!o.counterparty) continue;
+    const k = key(o);
+    if (!m.has(k)) m.set(k, { name: o.counterparty, inn: o.counterpartyInn, sum: 0, ops: 0 });
+    const v = m.get(k);
+    v.sum = RUBS(v.sum + o.amount);
+    v.ops++;
+  }
+  const arr = [...m.values()].sort((a, b) => b.sum - a.sum).slice(0, limit);
+  const total = arr.reduce((a, v) => a + v.sum, 0);
+  for (const v of arr) v.sharePct = total ? (v.sum / total) * 100 : 0;
+  return arr;
+}
+
+function isWeekend(ddmmyyyy) {
+  if (!ddmmyyyy) return false;
+  const [d, m, y] = ddmmyyyy.split(".").map(Number);
+  const date = new Date(y, m - 1, d);
+  const day = date.getDay();
+  return day === 0 || day === 6;
+}
+
+function fmtMoney(n) {
+  return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(n);
+}
+
+module.exports = { analyze };

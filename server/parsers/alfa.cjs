@@ -1,0 +1,149 @@
+"use strict";
+
+// Парсер выписки Альфа-Банка (PDF).
+// Блочный формат. Каждая операция начинается строкой:
+//   ДД.ММ.ГГГГ Номер Сумма Контрагент
+// (сумма с запятой, пробелами-разделителями групп), затем реквизиты:
+//   ИНН:, Счёт:, БИК:, Банк:, многострочное назначение, тип документа.
+// Направление корректируется под контрольные суммы "Обороты по дебету/кредиту".
+
+const RUBS = (n) => Math.round(n * 100) / 100;
+const BLOCK_START = /^(\d{2}\.\d{2}\.\d{4})\s+(\d+)\s+([\d\s\u00A0]*\d,\d{2})\s+(.+)$/;
+const CREDIT_MARKERS = [/зачислени/i, /поступлен/i, /эквайринг/i, /выручк/i, /пополн/i, /возврат/i];
+
+function parse(textPages, meta) {
+  const lines = flatten(textPages);
+  const ownAccount = detectOwnAccount(textPages[0] || "");
+  const header = { bank: "АО «АЛЬФА-БАНК»", account: ownAccount };
+
+  const ops = [];
+  const blocks = splitBlocks(lines);
+  for (const block of blocks) {
+    const op = parseBlock(block, ownAccount);
+    if (op) ops.push(op);
+  }
+
+  const sums = parseHeaderSums(textPages.join("\n"));
+  const cap = sums ? Math.max(sums.debit || 0, sums.credit || 0) * 1.5 : Infinity;
+  const cleanOps = ops.filter((o) => o.amount <= cap);
+  if (sums && cleanOps.length) resolveDirections(cleanOps, sums);
+
+  return { ops: cleanOps, header, ownAccount };
+}
+
+function detectOwnAccount(firstPage) {
+  const s = String(firstPage || "");
+  const stripped = s.replace(/[^\d]/g, "");
+  // первый 20-значный фрагмент после удаления всех не-цифр = счёт клиента (в шапке идёт до коррсчёта)
+  const m = /(\d{20})/.exec(stripped);
+  return m ? m[1] : null;
+}
+
+function splitBlocks(lines) {
+  const blocks = [];
+  let cur = null;
+  for (const line of lines) {
+    if (BLOCK_START.test(line)) {
+      if (cur) blocks.push(cur);
+      cur = { first: line, rest: [] };
+      continue;
+    }
+    if (cur) cur.rest.push(line);
+  }
+  if (cur) blocks.push(cur);
+  return blocks;
+}
+
+function parseBlock(block, ownAccount) {
+  const m = BLOCK_START.exec(block.first);
+  if (!m) return null;
+  const date = m[1];
+  const docNumber = m[2];
+  const amount = parseAmt(m[3]);
+  if (amount == null) return null;
+  let counterparty = clean(m[4]);
+
+  const text = block.rest.join(" ");
+  // реквизиты
+  const innM = /ИНН:\s*(\d{10,12})/i.exec(text);
+  const inn = innM ? innM[1] : null;
+  const accM = /Счёт:\s*([\d\s\u00A0]+)/i.exec(text);
+  const acc = accM ? accM[1].replace(/[^\d]/g, "") : null;
+  const bikM = /БИК:\s*(\d{9})/i.exec(text);
+  const bik = bikM ? bikM[1] : null;
+  const bankM = /Банк:\s*([^\n]+)/i.exec(text);
+  const bank = bankM ? clean(bankM[1]) : null;
+
+  // назначение: строки после "Банк:" до "Платежное"/"Банковский ордер" и т.п.
+  const purpose = extractPurpose(block.rest);
+
+  const direction = isCredit(purpose) ? "credit" : "debit";
+
+  return {
+    date,
+    direction,
+    amount,
+    counterparty,
+    counterpartyInn: inn,
+    counterpartyAccount: acc,
+    ownAccount,
+    bik,
+    counterpartyBank: bank,
+    docNumber,
+    vo: null,
+    purpose,
+  };
+}
+
+function extractPurpose(restLines) {
+  const out = [];
+  let started = false;
+  for (const l of restLines) {
+    const t = l.trim();
+    if (/^ИНН:|^Счёт:|^БИК:|^Банк:/i.test(t)) continue;
+    if (/^(Платежное поручение|Банковский ордер|Инкассовое поручение|Платёжный ордер|Приходный)/i.test(t)) break;
+    if (/^(Оплата|Зачисление|Взнос|Прием|Принят|Комисси|Перечисление|Единый|Возврат|Погаш|Выдача|Аренд|Заработн|Удержан|По договору|Предоставление)/i.test(t)) started = true;
+    if (started && t) out.push(t);
+  }
+  return out.join(" ");
+}
+
+function isCredit(p) { return p ? CREDIT_MARKERS.some((re) => re.test(p)) : false; }
+
+function parseHeaderSums(text) {
+  // "Обороты по дебету: Обороты по кредиту:" затем две суммы (с разделителем RUR/пробелом).
+  const from = text.search(/Обороты\s+по\s+(дебету|кредиту):/i);
+  if (from < 0) return null;
+  const slice = text.slice(from, from + 250);
+  const nums = [...slice.matchAll(/(\d{1,3}(?:[ \u00A0]?\d{3})*,\d{2})/g)].map((x) => parseAmt(x[1]));
+  if (nums.length < 2) return null;
+  return { debit: nums[0], credit: nums[1] };
+}
+
+function resolveDirections(ops, sums) {
+  if (!sums.debit || !sums.credit) return;
+  const targetC = sums.credit;
+  if (Math.abs(sumOf(ops, "credit") - targetC) < 0.5) return;
+  for (let iter = 0; iter < ops.length * 3; iter++) {
+    const cur = sumOf(ops, "credit");
+    if (Math.abs(cur - targetC) < 0.5) break;
+    let bestDelta = 0, bestOp = null, bestFlip = null;
+    for (const o of ops) {
+      for (const flip of ["credit", "debit"]) {
+        if (o.direction === flip) continue;
+        const after = Math.abs(targetC - (cur + (flip === "credit" ? o.amount : -o.amount)));
+        const delta = Math.abs(targetC - cur) - after;
+        if (delta > bestDelta) { bestDelta = delta; bestOp = o; bestFlip = flip; }
+      }
+    }
+    if (!bestOp || bestDelta <= 0) break;
+    bestOp.direction = bestFlip;
+  }
+}
+
+function sumOf(ops, dir) { return ops.filter((o) => o.direction === dir).reduce((s, o) => s + o.amount, 0); }
+function parseAmt(s) { const n = s.replace(/[ \u00A0]/g, "").replace(",", "."); return /^\d+(\.\d{1,2})?$/.test(n) ? RUBS(parseFloat(n)) : null; }
+function flatten(textPages) { const out = []; for (const p of textPages) { for (let raw of String(p || "").split("\n")) { const line = raw.replace(/\r/g, "").trim(); if (!line) continue; out.push(line.replace(/[ \u00A0]+/g, " ")); } } return out; }
+function clean(s) { return String(s || "").replace(/\s+/g, " ").trim(); }
+
+module.exports = { parse, formatId: "alfa" };

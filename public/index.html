@@ -1,0 +1,1316 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.png" type="image/png">
+<title>АНТИРИСК — проверка банковской выписки</title>
+<style>
+*{box-sizing:border-box}
+:root{
+  --navy-btn:#26384D;
+  --navy-btn-border:rgba(125,143,163,.55);
+  --navy-700:#1B3A5C; --navy-600:#2E5C8A;
+  --brand-dark:#0F3460; --brand-accent:#2E86DE;
+  --blue-600:#256E9F;
+  --ink:#16202B; --muted:#5E6E7E; --soft:#7A8A99;
+  --line:#E3E9EF; --line-2:#EFF3F7; --bg:#F2F5F8;
+  --ok:#1E9E6A; --warn:#D98324; --bad:#C8453B;
+  --radius:12px; --radius-lg:18px;
+  --font:"Segoe UI Variable Text","Segoe UI",Tahoma,"Helvetica Neue",sans-serif;
+}
+html,body{margin:0;padding:0}
+body{
+  font-family:var(--font);color:var(--ink);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;
+  background-color:#0d2c46;
+  background-image:
+    radial-gradient(1100px 640px at 18% -10%, rgba(105,196,232,.55) 0%, rgba(105,196,232,0) 62%),
+    radial-gradient(900px 560px at 88% 8%, rgba(88,176,220,.42) 0%, rgba(88,176,220,0) 60%),
+    radial-gradient(1200px 700px at 60% 118%, rgba(9,41,68,.72) 0%, rgba(9,41,68,0) 66%),
+    linear-gradient(172deg,#4CABDA 0%, #3E9CD2 20%, #2E82BC 46%, #1F6396 72%, #14527E 100%);
+  background-attachment:fixed;min-height:100vh;
+}
+
+/* ---------- стартовое окно (как в contractor_v14) ---------- */
+.header{max-width:960px;margin:0 auto;padding:40px 20px 24px;text-align:left}
+.logo{display:flex;align-items:center;gap:20px}
+.logo .icon{width:104px;height:116px;display:block;flex:none}
+.brand{display:flex;flex-direction:column;justify-content:center}
+.title{color:#fff;font-family:'Segoe UI','Segoe UI Variable',Tahoma,Arial,sans-serif;font-size:50px;font-weight:800;text-decoration:underline;letter-spacing:.5px;margin:0;line-height:1.05;text-shadow:0 2px 14px rgba(6,28,48,.35)}
+.subtitle{color:rgba(255,255,255,.92);font-family:Arial,'Helvetica Neue',sans-serif;font-size:14px;line-height:1.4;margin:8px 0 0;letter-spacing:.2px}
+.subtitle .sub1{display:block}
+.subtitle .sub2{font-size:10px;display:block}
+
+.wrap{max-width:960px;margin:0 auto 60px;padding:0 20px}
+
+.search-block{max-width:600px;margin:0 auto 40px;padding:24px;background:#fff;border-radius:var(--radius);box-shadow:0 4px 12px rgba(0,0,0,.08);border:1px solid #E6EBF1}
+.section-title{font-size:18px;font-weight:700;color:var(--brand-dark);margin:0}
+.section-hint{font-size:13px;color:#666;margin:0 0 22px}
+.drop{cursor:pointer;text-align:center;transition:border-color .15s,transform .15s,box-shadow .15s}
+.drop:hover,.drop.drag{border-color:var(--brand-accent);transform:translateY(-1px);box-shadow:0 10px 24px rgba(0,0,0,.14)}
+.drop:focus-visible{outline:2px solid var(--brand-accent);outline-offset:2px}
+.drop-formats{margin:0;font-size:12px;color:var(--muted);line-height:1.7}
+.drop input{display:none}
+.disclaimer{margin-top:24px;font-size:12px;color:#666;line-height:1.5}
+.disclaimer p{margin:4px 0}
+
+.status{display:none;padding:14px 16px;border-radius:var(--radius);font-size:14px;margin:0 0 18px;line-height:1.5}
+.status.err{display:block;background:#FDECEC;color:#8E1F1F;border:1px solid #F5C6C6}
+.status.warn{display:block;background:#FFF6E6;color:#7A4B00;border:1px solid #F3DBAC}
+.status.ok{display:block;background:#E6F5EC;color:#1E5C38;border:1px solid #BFE5CB}
+.status.hidden{display:none!important}
+
+.actions-bar{max-width:600px;margin:0 auto 30px;display:flex;flex-direction:column;gap:10px}
+.action-row{display:flex;justify-content:center;gap:12px;flex-wrap:wrap}
+.update-btn{background:#2F4360;color:#fff;border:1px solid rgba(255,255,255,.28);padding:10px 18px;font-size:13px;font-weight:700;letter-spacing:.04em;border-radius:10px;cursor:pointer;font-family:inherit;transition:.15s;white-space:nowrap;text-transform:uppercase}
+.update-btn:hover{background:#3A5478;border-color:rgba(255,255,255,.45)}
+.update-btn:disabled{opacity:.6;cursor:default}
+.update-btn.shutdown-btn{background:#7A3131;border-color:#B46868}
+.update-btn.shutdown-btn:hover{background:#8E3A3A}
+.update-btn.up-yes{background:#1E6EA8;border-color:#2E86DE}
+.update-btn.up-yes:hover{background:#26649A}
+.update-block{display:flex;flex-direction:column;align-items:center;gap:9px;font-size:13px}
+.update-block.hidden{display:none!important}
+.update-block .upd-note{color:rgba(255,255,255,.78);text-align:center;font-size:13px}
+.update-block .upd-ok{color:#7FE08F;font-size:13px;text-align:center}
+.update-block .upd-yes{color:#FFD24A;font-size:13px;font-weight:600;text-align:center}
+.update-block .upd-err{color:#FF9B9B;font-size:13px;font-weight:600;text-align:center}
+.update-block .upd-yes b,.update-block .upd-ok b{color:#fff}
+
+#loading{display:none;text-align:center;padding:34px 0;color:rgba(255,255,255,.92);font-size:14px}
+.spinner{width:26px;height:26px;border:3px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;margin:0 auto 14px;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.hidden{display:none!important}
+
+.site-foot{max-width:960px;margin:0 auto;padding:0 20px 34px;text-align:center}
+.site-foot .legal-link{font-size:13px;color:rgba(255,255,255,.85);text-decoration:none;border-bottom:1px solid rgba(255,255,255,.35);padding-bottom:1px;cursor:pointer}
+.site-foot .legal-link:hover{color:#fff;border-bottom-color:#fff}
+.site-foot .legal-link+.legal-link{margin-left:18px}
+.site-foot .site-ver{display:block;margin-top:10px;font-size:12px;color:rgba(255,255,255,.55)}
+
+/* ---------- web-отчёт (как экран результата проверки контрагентов) ---------- */
+body.report-mode .actions-bar,body.report-mode #drop{display:none!important}
+
+#results{display:block}
+#results.hidden{display:none!important}
+
+.res-panel{background:linear-gradient(135deg,#153A58,#1B5B8A);color:#fff;border-radius:var(--radius);padding:18px 22px;margin-bottom:16px;box-shadow:0 6px 20px -10px rgba(6,28,48,.5)}
+.res-panel .rp-top{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.res-panel .rp-title{font-size:13px;font-weight:800;letter-spacing:2.2px;text-transform:uppercase;color:#A8DBF4}
+.res-panel .rp-name{font-size:21px;font-weight:800;letter-spacing:-.2px;margin-top:10px}
+.res-panel .rp-meta{font-size:12.5px;color:rgba(255,255,255,.82);display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px}
+
+.risk-badge{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 24px;border-radius:8px;color:#fff;font-size:14px;font-weight:700;letter-spacing:.3px;line-height:1.5;text-transform:uppercase;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,.10)}
+.risk-badge.hidden{display:none!important}
+.risk-badge .rb-score{font-size:12px;font-weight:600;letter-spacing:0;text-transform:none;opacity:.9}
+.risk-badge.risk-high{background:linear-gradient(135deg,#DA3A3A,#C62828)}
+.risk-badge.risk-medium{background:linear-gradient(135deg,#D68A1B,#C77700)}
+.risk-badge.risk-low{background:linear-gradient(135deg,#25A05C,#1E8E4E)}
+
+.report-actions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px}
+.ra-btns{display:flex;gap:10px;flex-wrap:wrap;margin-left:auto}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--brand-dark);color:#fff;border:0;border-radius:8px;padding:11px 24px;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;transition:.15s;text-decoration:none}
+.btn:hover{background:#14406e}
+.btn.ghost{background:#fff;color:var(--ink);border:1.5px solid var(--line)}
+.btn.ghost:hover{background:#F5F8FC}
+.btn:disabled{opacity:.6;cursor:default}
+.btn svg{width:15px;height:15px}
+
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--radius-lg);padding:22px 24px;margin:0 0 16px}
+.card h2{font-size:16px;margin:0 0 14px;font-weight:700;letter-spacing:.2px;color:var(--navy-700)}
+
+.clientmeta{background:#fff;border:1px solid var(--line);border-radius:var(--radius-lg);padding:20px 24px;margin:0 0 16px}
+.clientmeta.hidden{display:none!important}
+.clientmeta h2{font-size:16px;margin:0 0 4px;font-weight:700;letter-spacing:.2px;color:var(--navy-700)}
+.clientmeta .req-list{display:grid;grid-template-columns:1fr;gap:0}
+.clientmeta .req{padding:10px 0;border-bottom:1px solid var(--line-2);min-width:0}
+.clientmeta .req:last-child{border-bottom:0}
+.clientmeta .rk{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.clientmeta .rv{margin-top:4px;font-size:15px;font-weight:700;color:var(--navy-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.clientmeta .rv.mono{font-family:Consolas,'Cascadia Mono',monospace;font-size:13.5px;font-weight:600}
+
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.kpi{background:#F6F9FC;border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi .val{font-size:21px;font-weight:800;color:var(--navy-700);letter-spacing:-.2px;line-height:1.25;font-variant-numeric:tabular-nums}
+.kpi .val.credit{color:var(--ok)}
+.kpi .val.debit{color:var(--bad)}
+.kpi .val span.unit{font-size:12.5px;font-weight:700;color:var(--muted);margin-left:2px;letter-spacing:0}
+.kpi .label{margin-top:7px;font-size:10.5px;font-weight:700;letter-spacing:1.1px;text-transform:uppercase;color:var(--muted)}
+.kpi .sub{margin-top:4px;font-size:11.5px;color:var(--muted)}
+.kpi .sub.credit{color:var(--ok);font-weight:600}
+@media(max-width:760px){.kpis{grid-template-columns:repeat(2,1fr)}}
+
+#chart{width:100%}
+#chart canvas{display:block}
+#chart .legend{display:flex;gap:18px;justify-content:center;margin-top:10px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+#chart .legend span{display:inline-flex;align-items:center;gap:7px}
+#chart .legend i{display:inline-block;width:11px;height:11px;border-radius:3px}
+
+.year-table table{width:100%;border-collapse:collapse;font-size:13.5px}
+.year-table th{text-align:left;padding:9px 10px;font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line);font-weight:700}
+.year-table td{padding:10px 10px;border-bottom:1px solid var(--line);color:var(--ink);vertical-align:middle}
+.year-table tr:last-child td{border-bottom:0}
+.year-table .amount{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.year-table .pos{color:var(--ok)}
+.year-table .neg{color:var(--bad)}
+#yearOver{font-size:13px;color:var(--muted);margin:-4px 0 12px}
+#yearOver.absent{color:var(--soft);font-style:italic}
+
+.anom{border-left:3px solid var(--blue-600);background:rgba(37,110,159,.07);padding:11px 14px;border-radius:0 10px 10px 0;margin-bottom:8px}
+.anom.warn{border-color:#D93025;background:rgba(220,45,35,.14);border-left-width:4px}
+.anom.crit{border-color:var(--bad);background:rgba(200,69,59,.08)}
+.anom.med{border-color:#E0A23B;background:rgba(224,162,59,.07)}
+.anom.info{border-color:#1E9E6A;background:rgba(30,158,106,.10)}
+.anom .anom-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.anom .lvl{font-size:10.5px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase}
+.anom.crit .lvl{color:var(--bad)}
+.anom.warn .lvl{color:#B3261E}
+.anom.med .lvl{color:#A86E0F}
+.anom.info .lvl{color:#177954}
+.anom .at{font-size:14px;font-weight:700;color:var(--brand-dark)}
+.anom .anom-detail{margin-top:7px;font-size:13px;color:var(--ink)}
+.anom .anom-reason{margin-top:5px;font-size:12.5px;color:var(--muted);line-height:1.55}
+
+.risk-calc{margin:0 0 14px;border:1px solid var(--line);border-radius:12px;background:#F8FAFC}
+.risk-calc summary{cursor:pointer;padding:11px 16px;font-size:13.5px;font-weight:700;color:var(--navy-700);list-style:none;user-select:none}
+.risk-calc summary::-webkit-details-marker{display:none}
+.risk-calc summary::before{content:"▸ ";color:var(--navy-700)}
+.risk-calc[open] summary::before{content:"▾ "}
+.risk-calc .rc-body{padding:0 16px 14px}
+.risk-calc .rc-formula{font-size:12.5px;color:var(--muted);line-height:1.6;margin:0 0 10px}
+.risk-calc .rc-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.risk-calc .rc-table th{text-align:left;padding:7px 8px;font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line);font-weight:700}
+.risk-calc .rc-table td{padding:7px 8px;border-bottom:1px solid var(--line-2);color:var(--ink)}
+.risk-calc .rc-table .rc-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.risk-calc .rc-table tfoot td{font-weight:700;color:var(--navy-700);border-top:1px solid var(--line);border-bottom:0}
+.risk-calc .rc-note{margin:10px 0 0;font-size:11.5px;color:var(--muted);line-height:1.6}
+.rc-lvl{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:700;white-space:nowrap}
+.rc-lvl.rc-crit{background:rgba(200,69,59,.16);color:#8E1F1F}
+.rc-lvl.rc-high{background:rgba(220,45,35,.14);color:#B3261E}
+.rc-lvl.rc-med{background:rgba(224,162,59,.14);color:#8A5A0B}
+.rc-lvl.rc-info{background:rgba(30,158,106,.12);color:#177954}
+
+.toplist{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px}
+@media(max-width:760px){.toplist{grid-template-columns:minmax(0,1fr)}}
+.mtitle{font-size:12px;font-weight:800;letter-spacing:1.3px;text-transform:uppercase;color:var(--navy-700);margin-bottom:8px}
+.list-row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:8px 0;border-bottom:1px solid var(--line-2)}
+.list-row:last-child{border-bottom:0}
+.list-row>div:first-child{flex:1 1 auto;min-width:0}
+.list-row .nm{color:var(--ink);font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list-row .amt{flex:none;color:var(--navy-700);white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums;font-size:13px}
+.bar{height:5px;border-radius:3px;background:var(--line);margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--blue-600)}
+
+.concl-title{font-size:15px;font-weight:800;color:var(--brand-dark);margin-bottom:10px}
+.concl-text{font-size:14px;line-height:1.75;color:var(--ink);margin-bottom:12px}
+.concl-h{font-size:12px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:var(--navy-700);margin:6px 0 8px}
+.concl-h ul{margin:0;padding:0 0 0 20px}
+.concl-h li{font-size:13.5px;line-height:1.6;color:var(--ink);margin-bottom:6px}
+
+.rev-block{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#FBFCFE;margin:0 0 14px}
+.rev-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:11px 14px;border-bottom:1px solid var(--line);background:#fff}
+.rev-title{font-size:12.5px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:var(--navy-700)}
+.rev-tabs{display:flex;gap:6px}
+.tab{padding:7px 13px;border-radius:8px;border:1px solid transparent;background:transparent;font-size:12.5px;color:var(--muted);cursor:pointer;font-weight:600;font-family:inherit}
+.tab:hover{color:var(--navy-700);background:#EEF3F9}
+.tab.active{color:#fff;background:var(--navy-700);border-color:var(--navy-700)}
+.rev-block .rows{max-height:520px;border-radius:0;border:0}
+.rev-block table{font-size:12.5px}
+.rev-block td,.rev-block th{padding:8px 10px}
+.rev-reason{color:var(--muted);font-size:11px;display:block;margin-top:3px;line-height:1.45;white-space:normal}
+
+.tabs-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px}
+.tabs-head h2{margin:0}
+.ops-view.hidden{display:none}
+.ops-view #monthsWrap{max-height:none}
+
+.toolbar-row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
+.search{flex:1;min-width:200px;background:#F3F6FA;border:1px solid #D4DDE8;color:var(--ink);border-radius:9px;padding:9px 12px;font-size:13px;font-family:inherit}
+.search:focus{outline:none;border-color:var(--blue-600);box-shadow:0 0 0 3px rgba(37,110,159,.15)}
+select.tool{background:#fff;border:1px solid #D4DDE8;color:var(--ink);border-radius:9px;padding:9px 12px;font-size:13px;font-family:inherit;cursor:pointer}
+.count{color:var(--muted);font-size:12.5px;white-space:nowrap}
+
+.rows{overflow:auto;border-radius:10px;border:1px solid var(--line);max-width:100%}
+.rows table{min-width:720px}
+.ops-view > .rows{max-height:520px}
+#monthsWrap .rows{max-height:520px}
+.rows thead th{box-shadow:0 2px 0 var(--line)}
+.rows table{width:100%;border-collapse:collapse;font-size:13px}
+.rows th{position:sticky;top:0;background:#F3F6FA;color:var(--muted);font-weight:700;font-size:11px;letter-spacing:.8px;text-transform:uppercase;text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap;z-index:2}
+.rows td{padding:9px 12px;border-bottom:1px solid var(--line);color:var(--ink);max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:top}
+.rows td.amount{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.rows tr:nth-child(even) td{background:#FAFCFE}
+.rows tr:last-child td{border-bottom:0}
+.rows .pos{color:var(--ok)}
+.rows .neg{color:var(--bad)}
+.rows tfoot td{background:#F3F6FA;border-bottom:0;font-weight:700;color:var(--navy-700)}
+.rows .muted{color:var(--muted);font-size:12.5px}
+
+.muted{color:var(--muted)}
+
+.modal{position:fixed;inset:0;background:rgba(9,17,27,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:20px}
+.modal.hidden{display:none!important}
+.modal-box{background:#fff;border-radius:16px;padding:26px 28px;max-width:430px;width:100%;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.modal-title{font-size:19px;font-weight:800;color:var(--brand-dark)}
+.modal-text{margin-top:10px;font-size:13.5px;line-height:1.6;color:var(--muted)}
+.modal-actions{margin-top:20px;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.ctl-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 18px;border-radius:9px;border:1px solid var(--navy-btn-border);background:var(--navy-btn);color:#fff;font-size:13.5px;font-weight:700;font-family:inherit;cursor:pointer}
+.ctl-btn:hover{background:#2F4A63;border-color:rgba(125,143,163,.8)}
+.shutdown-yes{background:#8F2B23;border-color:rgba(143,43,35,.6)}
+.shutdown-yes:hover{background:#A33429}
+
+@media print{
+  body{background:#fff}
+  .header,.site-foot,.actions-bar,#drop,#status,#loading,.report-actions{display:none!important}
+  .wrap{max-width:none;margin:0;padding:0}
+  .card{page-break-inside:avoid;break-inside:avoid}
+  table{font-size:10px}
+  .kpis{grid-template-columns:repeat(3,1fr)}
+  .rows,.rows table{max-height:none!important}
+  .anom{page-break-inside:avoid;break-inside:avoid}
+  #chart canvas{display:none}
+  #chart img{max-width:100%;height:auto;display:block}
+}
+</style>
+</head>
+<body>
+<header class="header" id="siteHeader">
+  <div class="logo">
+    <svg class="icon" viewBox="0 0 72 82" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#2E5C8A"/><stop offset="100%" stop-color="#1B3A5C"/>
+      </linearGradient></defs>
+      <path d="M36 2 L68 12 L68 42 C68 60 54 72 36 80 C18 72 4 60 4 42 L4 12 Z" fill="url(#sg)" stroke="#16304A" stroke-width="2"/>
+      <path d="M36 8 L62 16 L62 42 C62 56 51 66 36 73 C21 66 10 56 10 42 L10 16 Z" fill="none" stroke="#7FA8CC" stroke-width="1.5" opacity="0.6"/>
+      <path d="M22 40 L32 50 L50 30" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div class="brand">
+      <h1 class="title">АНТИРИСК</h1>
+      <p class="subtitle"><span class="sub1">ПРОВЕРКА БАНКОВСКОЙ ВЫПИСКИ</span><br><span class="sub2">АНАЛИЗ В АВТОМАТИЧЕСКОМ РЕЖИМЕ</span></p>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div id="status" class="status"></div>
+
+  <section id="drop" class="search-block drop" role="button" tabindex="0">
+    <h2 class="section-title">Загрузите выписку по расчётному счёту</h2>
+    <p class="section-hint">Перетащите файл выписки (PDF или TXT) или нажмите, чтобы выбрать</p>
+    <div class="drop-formats">Поддерживаются: СберБизнес · ВТБ · Т-Банк · Альфа · Озон · Точка · Райффайзен ·<br>Нац.стандарт · Уралсиб (PDF) · TXT 1CClientBankExchange · сканы PDF (OCR)</div>
+    <input type="file" id="file" accept=".pdf,.txt,.csv">
+    <div class="disclaimer">
+      <p>Данные никуда не отправляются: сервер работает только на этом компьютере.</p>
+    </div>
+  </section>
+
+  <div id="ctl-bar" class="actions-bar">
+    <div id="updateBlock" class="update-block hidden">
+      <div class="upd-note" id="updateNote"></div>
+      <div><button type="button" id="updateApply" class="update-btn up-yes" style="padding:8px 14px;font-size:12px"><span id="updateApplyText">Скачать и установить</span></button></div>
+    </div>
+    <div class="action-row">
+      <button type="button" id="btnUpdate" class="update-btn">Проверка обновлений</button>
+      <button type="button" id="btnShutdown" class="update-btn shutdown-btn">Завершить работу</button>
+    </div>
+  </div>
+
+  <div id="loading"><div class="spinner"></div>Обработка файла…</div>
+
+  <div id="results" class="hidden">
+    <div class="res-panel">
+      <div class="rp-top">
+        <div class="rp-title">Результат проверки</div>
+      </div>
+      <div class="rp-name" id="reportTitle">Отчёт о проверке банковской выписки</div>
+      <div class="rp-meta"><span id="reportDate">Дата проверки: —</span></div>
+    </div>
+
+    <div class="report-actions risk-actions">
+      <div id="riskBadge" class="risk-badge hidden"><span class="rb-level"></span><span class="rb-score"></span></div>
+      <div class="ra-btns">
+      <button type="button" id="btnExport" class="btn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 21h16"/></svg>
+        <span id="btnExportText">Скачать отчет</span>
+      </button>
+      <button type="button" id="btnNew" class="btn ghost">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        Новая проверка
+      </button>
+      </div>
+    </div>
+
+    <div id="clientmeta" class="clientmeta hidden">
+      <h2>Реквизиты клиента</h2>
+      <div class="req-list" id="reqList"></div>
+    </div>
+
+    <div class="card" id="kpiCard">
+      <h2>Ключевые показатели</h2>
+      <div class="kpis" id="kpis"></div>
+    </div>
+
+    <div class="card">
+      <h2>График по месяцам</h2>
+      <div id="chart"></div>
+    </div>
+
+    <div class="card year-table">
+      <h2>Обзор по годам</h2>
+      <div id="yearOver"></div>
+      <div id="yearTable"></div>
+    </div>
+
+<div class="card">
+      <h2>Аналитическое заключение</h2>
+      <div id="conclusion"></div>
+    </div>
+
+<div class="card" id="opsCard">
+      <div class="tabs-head">
+        <h2>Все операции</h2>
+        <div class="rev-tabs">
+          <button type="button" class="tab" data-ops-view="months">По месяцам</button>
+          <button type="button" class="tab active" data-ops-view="ops">По операциям</button>
+        </div>
+      </div>
+      <div id="ops-area">
+        <div class="ops-view" data-view="ops">
+          <div class="toolbar-row">
+            <input class="search" id="search" placeholder="Поиск: контрагент, ИНН, назначение…">
+            <select class="tool" id="dir-filter">
+              <option value="">Все операции</option>
+              <option value="credit">Поступления</option>
+              <option value="debit">Списания</option>
+            </select>
+            <div class="count" id="count"></div>
+          </div>
+          <div class="rows">
+            <table id="ops-table">
+              <thead><tr>
+                <th>Дата</th><th>Сумма</th><th>Контрагент</th><th>ИНН</th><th>Банк</th><th>№ док.</th><th>Назначение платежа</th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="ops-view hidden" data-view="months">
+          <div id="monthsWrap"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Анализ и риски</h2>
+      <div id="riskCalc"></div>
+      <div id="anomalies"></div>
+    </div>
+
+    <div class="card">
+      <h2>Топ контрагентов</h2>
+      <div class="toplist">
+        <div>
+          <div class="mtitle">Поступления</div>
+          <div id="top-credit"></div>
+        </div>
+        <div>
+          <div class="mtitle">Списания</div>
+          <div id="top-debit"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Структура по категориям</h2>
+      <div class="toplist">
+        <div>
+          <div class="mtitle">Поступления</div>
+          <div id="struct-credit"></div>
+        </div>
+        <div>
+          <div class="mtitle">Списания</div>
+          <div id="struct-debit"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="rev-block" id="revInBlock">
+        <div class="rev-head">
+          <div class="rev-title">Очищенная выручка</div>
+          <div class="rev-tabs">
+            <button type="button" class="tab active" data-rev="in" data-view="months">По месяцам</button>
+            <button type="button" class="tab" data-rev="in" data-view="ops">По операциям</button>
+          </div>
+        </div>
+        <div id="rev-in-area"></div>
+      </div>
+
+      <div class="rev-block" id="revOutBlock">
+        <div class="rev-head">
+          <div class="rev-title">Исключено из очищенной выручки</div>
+          <div class="rev-tabs">
+            <button type="button" class="tab active" data-rev="out" data-view="months">По месяцам</button>
+            <button type="button" class="tab" data-rev="out" data-view="ops">По операциям</button>
+          </div>
+        </div>
+        <div id="rev-out-area"></div>
+      </div>
+
+      <div style="margin-top:6px;font-size:11.5px;color:#7A8A99;line-height:1.6">
+        Очищенная выручка — поступления от продажи товаров/услуг, эквайринга и наличных,<br>
+        за вычетом технических операций (переводы между своими счетами, займы/кредиты,<br>
+возвраты, агентские и транзитные поступления).
+      </div>
+    </div>
+    </div>
+  </div>
+
+<footer class="site-foot" id="siteFoot">
+  <a class="legal-link" href="/about">Сведения о продукте</a>
+  <a class="legal-link" href="/legal">Правовая информация</a>
+  <span class="site-ver">2.0.0</span>
+</footer>
+
+<div id="shutdownModal" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-title">Завершить работу программы?</div>
+    <div class="modal-text">Программа будет остановлена. Файлы отчёта и данные останутся на компьютере. Закройте вкладку после завершения.</div>
+    <div class="modal-actions">
+      <button type="button" class="ctl-btn" id="btnShutdownClose">Отмена</button>
+      <button type="button" class="ctl-btn shutdown-yes" id="btnShutdownConfirm">Завершить работу</button>
+    </div>
+  </div>
+</div>
+
+<form id="shutdownForm" action="/shutdown" method="POST" style="display:none"></form>
+<script>// ========== АНТИРИСК — обработчики ==========
+const $ = (s) => document.querySelector(s);
+let DATA = null;
+let currentFileName = '';
+
+function nowStr() {
+  const d = new Date();
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${dd}.${mm}.${yyyy}, ${hh}:${mi}:${ss}`;
+}
+
+function setStatus(type, msg) {
+  const s = $('#status');
+  if (!s) return;
+  if (!msg) {
+    s.className = 'status hidden';
+    s.innerHTML = '';
+    return;
+  }
+  s.className = 'status ' + (type || 'ok');
+  s.innerHTML = msg;
+}
+
+function setReportHeader(d, name) {
+  const h = (d && d.header) || {};
+  const title = $('#reportTitle');
+  const date = $('#reportDate');
+  const who = h.clientName || h.account || name || '';
+  if (title) title.textContent = who || 'Отчёт о проверке банковской выписки';
+  if (date) date.textContent = 'Дата проверки: ' + nowStr();
+}
+
+function newCheck() {
+  document.body.classList.remove('report-mode');
+  $('#loading').style.display = 'none';
+  $('#drop').classList.remove('hidden');
+  const ctlBar = $('#ctl-bar'); if (ctlBar) ctlBar.style.display = '';
+  const results = $('#results'); if (results) results.classList.add('hidden');
+  const clientmeta = $('#clientmeta'); if (clientmeta) clientmeta.classList.add('hidden');
+  setStatus('', '');
+  const clear = (sel) => { const el = $(sel); if (el) el.innerHTML = ''; };
+  clear('#kpis'); clear('#chart'); clear('#anomalies'); clear('#riskCalc'); clear('#top-credit');
+  clear('#top-debit'); clear('#struct-credit'); clear('#struct-debit');
+  clear('#conclusion'); clear('#rev-in-area'); clear('#rev-out-area');
+  clear('#reqList'); clear('#yearOver'); clear('#yearTable');
+  const yr = $('#yearOver'); if (yr) yr.classList.add('absent');
+  const title = $('#reportTitle'); if (title) title.textContent = 'Отчёт о проверке банковской выписки';
+  const date = $('#reportDate'); if (date) date.textContent = 'Дата проверки: —';
+  const badge = $('#riskBadge'); if (badge) { badge.classList.add('hidden'); badge.classList.remove('risk-high', 'risk-medium', 'risk-low'); }
+  const tbody = document.querySelector('#ops-table tbody'); if (tbody) tbody.innerHTML = '';
+  const count = $('#count'); if (count) count.textContent = '';
+  const search = $('#search'); if (search) search.value = '';
+  const filter = $('#dir-filter'); if (filter) filter.value = '';
+  document.querySelectorAll('.tab[data-rev]').forEach(t => {
+    delete t.dataset._bound;
+    t.classList.remove('active');
+  });
+  document.querySelectorAll('.tab[data-rev][data-view="months"]').forEach(t => t.classList.add('active'));
+  const updateBlock = $('#updateBlock'); if (updateBlock) updateBlock.classList.add('hidden');
+  const updateNote = $('#updateNote'); if (updateNote) updateNote.innerHTML = '';
+  const updateApply = $('#updateApply');
+  if (updateApply) { updateApply.style.display = ''; updateApply.disabled = false; }
+  const updateApplyText = $('#updateApplyText');
+  if (updateApplyText) updateApplyText.textContent = 'Скачать и установить';
+  const fileInput = $('#file'); if (fileInput) fileInput.value = '';
+  currentFileName = '';
+  DATA = null;
+}
+
+// --- PDF-экспорт ---
+function buildPdfHtml() {
+  const results = $('#results');
+  if (!results) return '';
+  const clone = results.cloneNode(true);
+  const liveCanvas = document.querySelector('#chart canvas');
+  const canvas = clone.querySelector('#chart canvas');
+  if (canvas) {
+    try {
+      const img = document.createElement('img');
+      img.src = (liveCanvas || canvas).toDataURL('image/png');
+      img.alt = 'График';
+      canvas.replaceWith(img);
+    } catch (_) { canvas.remove(); }
+  }
+  const actions = clone.querySelector('.risk-actions');
+  if (actions) {
+    const badge = clone.querySelector('#riskBadge');
+    const panel = clone.querySelector('.res-panel');
+    if (badge && panel) {
+      const top = panel.querySelector('.rp-top');
+      if (top) top.appendChild(badge);
+    }
+    actions.remove();
+  }
+  clone.querySelectorAll('.risk-calc').forEach(el => el.remove());
+  clone.querySelectorAll('#opsCard').forEach(el => el.remove());
+  clone.querySelectorAll('.rev-tabs').forEach(el => el.remove());
+  clone.querySelectorAll('.hidden').forEach(el => el.remove());
+  const rev = clone.querySelector('#revOutBlock');
+  if (rev) {
+    const note = rev.closest('.card');
+    const legal = document.createElement('div');
+    legal.className = 'pdf-legal';
+    legal.textContent = 'Программа «АНТИРИСК» © Рождественский Владимир Анатольевич. Полная правовая информация — в запросной форме и в результатах проверки.';
+    (note || rev).parentNode.insertBefore(legal, (note || rev).nextSibling);
+  }
+  const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Отчёт о проверке банковской выписки</title><style>${PDF_CSS}</style></head><body>${clone.outerHTML}</body></html>`;
+  return html;
+}
+
+const PDF_CSS = `
+*{box-sizing:border-box}
+body{font-family:"Segoe UI",Tahoma,Arial,sans-serif;color:#16202B;background:#fff;margin:0;padding:0;font-size:12.5px;line-height:1.5}
+.res-panel{background:linear-gradient(135deg,#153A58,#1B5B8A);color:#fff;border-radius:12px;padding:14px 18px;margin:0 20px 12px}
+.res-panel .rp-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.res-panel .rp-title{font-size:11px;font-weight:800;letter-spacing:2px;text-transform:uppercase;color:#A8DBF4}
+.res-panel .rp-name{font-size:18px;font-weight:800;margin-top:8px}
+.res-panel .rp-meta{font-size:11px;color:rgba(255,255,255,.82);display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px}
+.res-panel .risk-badge{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#fff;border-radius:999px;padding:4px 13px;letter-spacing:.4px;text-transform:uppercase}
+.res-panel .risk-badge .rb-score{font-size:10.5px;font-weight:600;letter-spacing:0;text-transform:none;opacity:.9}
+.risk-badge.risk-high{background:linear-gradient(135deg,#DA3A3A,#C62828)}
+.risk-badge.risk-medium{background:linear-gradient(135deg,#D68A1B,#C77700)}
+.risk-badge.risk-low{background:linear-gradient(135deg,#25A05C,#1E8E4E)}
+.report-actions{display:none}
+.card{background:#fff;border:1px solid #E3E9EF;border-radius:14px;padding:14px 16px;margin:0 20px 10px;page-break-inside:avoid}
+.card h2{margin:0 0 10px;font-size:13px;font-weight:700;color:#1B3A5C}
+.clientmeta{background:#fff;border:1px solid #E3E9EF;border-radius:14px;padding:12px 16px;margin:0 20px 10px}
+.clientmeta h2{margin:0 0 4px;font-size:13px;font-weight:700;color:#1B3A5C}
+.clientmeta .req-list{display:grid;grid-template-columns:1fr}
+.clientmeta .req{padding:7px 0;border-bottom:1px solid #EFF3F7}
+.clientmeta .req:last-child{border-bottom:0}
+.clientmeta .rk{font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:#5E6E7E;font-weight:700}
+.clientmeta .rv{margin-top:2px;font-size:13px;font-weight:700;color:#1B3A5C}
+.clientmeta .rv.mono{font-family:Consolas,monospace;font-size:12px;font-weight:600}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.kpi{background:#F6F9FC;border:1px solid #E3E9EF;border-radius:10px;padding:10px 12px}
+.kpi .val{font-size:16px;font-weight:800;color:#1B3A5C}
+.kpi .val.credit{color:#1E9E6A}
+.kpi .val.debit{color:#C8453B}
+.kpi .unit{font-size:10px;font-weight:700;color:#5E6E7E;margin-left:2px}
+.kpi .label{margin-top:5px;font-size:9px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#5E6E7E}
+.kpi .sub{margin-top:3px;font-size:10px;color:#5E6E7E}
+.kpi .sub.credit{color:#1E9E6A;font-weight:600}
+.anom{border-left:3px solid #256E9F;background:rgba(37,110,159,.07);padding:8px 12px;border-radius:0 8px 8px 0;margin-bottom:6px;page-break-inside:avoid}
+.anom.warn{border-color:#D93025;background:rgba(220,45,35,.14);border-left-width:4px}
+.anom.crit{border-color:#C8453B;background:rgba(200,69,59,.08)}
+.anom.med{border-color:#E0A23B;background:rgba(224,162,59,.07)}
+.anom.info{border-color:#1E9E6A;background:rgba(30,158,106,.10)}
+.anom .lvl{font-size:9.5px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase}
+.anom .at{font-size:12.5px;font-weight:700;color:#0F3460}
+.anom .anom-detail{margin-top:5px;font-size:11.5px;color:#5E6E7E}
+.anom .anom-reason{margin-top:4px;font-size:11px;color:#5E6E7E;font-style:italic}
+.list-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid #E3E9EF}
+.list-row>div:first-child{flex:1 1 auto;min-width:0}
+.list-row .nm{font-size:12px;font-weight:600;color:#16202B;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list-row .bar{height:6px;background:#EEF2F8;border-radius:4px;overflow:hidden;margin-top:5px}
+.list-row .bar i{display:block;height:100%;background:#256E9F}
+.list-row .amt{flex:none;font-size:12px;font-weight:700;color:#1B3A5C;white-space:nowrap}
+.toplist{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+.mtitle{font-size:11px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#1B3A5C;margin-bottom:6px}
+table{width:100%;border-collapse:collapse;font-size:11.5px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #E3E9EF}
+th{background:#F3F6FA;color:#5E6E7E;font-weight:700;font-size:9.5px;letter-spacing:.8px;text-transform:uppercase}
+.rows{max-height:none;overflow:visible;border:1px solid #E3E9EF;border-radius:10px}
+.rows .pos{color:#1E9E6A}
+.rows .neg{color:#C8453B}
+.rows tfoot td{background:#F3F6FA;font-weight:700;color:#1B3A5C;border-bottom:0}
+.rows .muted{color:#5E6E7E;font-size:11px;padding:14px}
+.rev-block{border:1px solid #E3E9EF;border-radius:10px;overflow:hidden;background:#FBFCFE;margin:0 0 10px}
+.rev-head{padding:8px 12px;border-bottom:1px solid #E3E9EF;background:#fff}
+.rev-title{font-size:11px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:#1B3A5C}
+.rev-tabs{display:none}
+.concl-title{font-size:14px;font-weight:800;color:#0F3460;margin-bottom:8px}
+.concl-text{font-size:12px;line-height:1.6;color:#16202B;margin-bottom:10px}
+.concl-h{font-size:11px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#1B3A5C;margin:6px 0 8px}
+.conclusion ul{margin:0;padding:0 0 0 18px}
+.conclusion li{font-size:12px;line-height:1.6;color:#16202B;margin-bottom:4px}
+.year-table table{font-size:11.5px}
+.year-table th,.year-table td{padding:7px 9px}
+.year-table .amount{text-align:right;font-variant-numeric:tabular-nums}
+.year-table .pos{color:#1E9E6A}
+.year-table .neg{color:#C8453B}
+.legend{display:none}
+#chart canvas{display:none}
+#chart img{max-width:100%;height:auto;display:block}
+.rev-block .rev-reason{display:block;font-size:10px;color:#5E6E7E;white-space:normal}
+.pdf-legal{margin:14px 20px 10px;padding:12px 16px;border:1px solid #E3E9EF;border-radius:10px;background:#fff;font-size:11px;line-height:1.6;color:#16202B}
+`;
+
+async function downloadPdf() {
+  const btn = $('#btnExport');
+  const text = $('#btnExportText');
+  const oldText = text ? text.textContent : '';
+  if (btn) btn.disabled = true;
+  if (text) text.textContent = 'Генерация…';
+  try {
+    const html = buildPdfHtml();
+    if (!html) throw new Error('Нет отчёта для печати');
+    const r = await fetch('/api/pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ html })
+    });
+    if (!r.ok) {
+      let err = 'Ошибка PDF';
+      try { err = (await r.json()).error || err; } catch (_) {}
+      throw new Error(err);
+    }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'antirisk-report.pdf';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (err) {
+    setStatus('err', '<b>Ошибка PDF:</b> ' + esc(String((err && err.message) || err)));
+  } finally {
+    if (btn) btn.disabled = false;
+    if (text) text.textContent = oldText || 'Скачать отчет';
+  }
+}
+
+// --- модалки и кнопки ---
+function openShutdown() {
+  const m = $('#shutdownModal'); if (m) m.classList.remove('hidden');
+}
+function closeShutdown() {
+  const m = $('#shutdownModal'); if (m) m.classList.add('hidden');
+}
+
+function bindBtn(id, handler) {
+  const b = $(id);
+  if (b) b.addEventListener('click', handler);
+}
+
+bindBtn('#btnNew', newCheck);
+bindBtn('#btnExport', downloadPdf);
+bindBtn('#btnUpdate', () => checkUpdate());
+bindBtn('#btnShutdown', openShutdown);
+bindBtn('#btnShutdownClose', closeShutdown);
+bindBtn('#btnShutdownConfirm', () => {
+  const form = $('#shutdownForm');
+  if (form) form.submit();
+});
+bindBtn('#updateApply', () => applyUpdate());
+
+const modal = $('#shutdownModal');
+if (modal) {
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeShutdown();
+  });
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeShutdown();
+});
+
+// --- обновления ---
+async function checkUpdate() {
+  const block = $('#updateBlock');
+  const note = $('#updateNote');
+  const applyBtn = $('#updateApply');
+  const applyText = $('#updateApplyText');
+  if (!block) return;
+  block.classList.remove('hidden');
+  if (note) note.innerHTML = '<div class="upd-note">Проверка обновлений…</div>';
+  if (applyBtn) applyBtn.disabled = true;
+  try {
+    const r = await fetch('/update-check', { method: 'POST' });
+    const d = await r.json();
+    if (!d.ok) {
+      if (note) note.innerHTML = '<div class="upd-err">' + esc(d.error || 'Не удалось проверить обновления') + '</div>';
+      if (applyBtn) applyBtn.style.display = 'none';
+      return;
+    }
+    if (d.available) {
+      if (note) note.innerHTML = '<div class="upd-yes">Доступна новая версия <b>' + esc(d.version) + '</b> (текущая: ' + esc(d.current) + ')</div>';
+      if (applyBtn) { applyBtn.style.display = ''; applyBtn.disabled = false; }
+      if (applyText) applyText.textContent = 'Скачать и установить';
+    } else {
+      if (note) note.innerHTML = '<div class="upd-ok">Текущая версия <b>' + esc(d.current) + '</b> — обновлений нет</div>';
+      if (applyBtn) applyBtn.style.display = 'none';
+    }
+  } catch (err) {
+    if (note) note.innerHTML = '<div class="upd-err">Ошибка: ' + esc(String((err && err.message) || err)) + '</div>';
+    if (applyBtn) applyBtn.style.display = 'none';
+  }
+}
+
+async function applyUpdate() {
+  const note = $('#updateNote');
+  const applyBtn = $('#updateApply');
+  const applyText = $('#updateApplyText');
+  if (applyBtn) applyBtn.disabled = true;
+  if (applyText) applyText.textContent = 'Обновление…';
+  if (note) note.innerHTML = '<div class="upd-note">Загружаем обновление…</div>';
+  try {
+    const r = await fetch('/update-apply', { method: 'POST' });
+    const d = await r.json();
+    if (d.ok) {
+      if (note) note.innerHTML = '<div class="upd-ok">Обновление <b>' + esc(d.version) + '</b> установлено. Закройте вкладку и откройте программу снова.</div>';
+      if (applyBtn) applyBtn.style.display = 'none';
+    } else {
+      if (note) note.innerHTML = '<div class="upd-err">Не удалось обновить: ' + esc(d.error || 'ошибка') + '</div>';
+      if (applyBtn) { applyBtn.disabled = false; applyBtn.style.display = ''; }
+      if (applyText) applyText.textContent = 'Скачать и установить';
+    }
+  } catch (err) {
+    if (note) note.innerHTML = '<div class="upd-err">Ошибка: ' + esc(String((err && err.message) || err)) + '</div>';
+    if (applyBtn) { applyBtn.disabled = false; applyBtn.style.display = ''; }
+    if (applyText) applyText.textContent = 'Скачать и установить';
+  }
+}
+
+// --- загрузка файла ---
+const drop = $('#drop'), fileInput = $('#file');
+if (drop) {
+  drop.addEventListener('click', () => { if (fileInput) fileInput.click(); });
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('drag'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.classList.remove('drag');
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) upload(f);
+  });
+  drop.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (fileInput) fileInput.click(); }
+  });
+}
+if (fileInput) {
+  fileInput.addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) upload(f);
+    e.target.value = '';
+  });
+}
+
+function upload(file) {
+  setStatus('', '');
+  const fd = new FormData();
+  fd.append('file', file);
+  currentFileName = file.name;
+  $('#loading').style.display = 'block';
+
+  $('#drop').classList.add('hidden');
+  $('#ctl-bar').style.display = 'none';
+  $('#results').classList.add('hidden');
+  fetch('/api/analyze', { method:'POST', body: fd })
+    .then(r => {
+      if(!r.ok) return r.json().then(e => { throw new Error(e.error || 'Ошибка сервера'); });
+      return r.json();
+    })
+    .then(data => {
+      $('#loading').style.display = 'none';
+      render(data, currentFileName);
+    })
+    .catch(err => {
+      $('#loading').style.display = 'none';
+      setStatus('err', '<b>Ошибка:</b> ' + (err.message || err));
+    });
+}
+
+function render(d, name) {
+  setReportHeader(d, name);
+  DATA = d;
+  const h = d.header || {};
+
+  // Реквизиты клиента (показываем доступные свёрнуто вертикально)
+  const reqRows = [];
+  if (h.clientName) reqRows.push(['Клиент', h.clientName, '']);
+  if (h.clientInn) reqRows.push(['ИНН', h.clientInn, 'mono']);
+  if (h.account) reqRows.push(['Расчётный счёт', h.account, 'mono']);
+  if (h.period) reqRows.push(['Период', h.period, '']);
+  if (h.bank) reqRows.push(['Банк', h.bank, '']);
+
+  const card = $('#clientmeta');
+  const reqList = $('#reqList');
+  if (reqRows.length) {
+    reqList.innerHTML = reqRows.map(([k, v, mono]) =>
+      `<div class="req"><div class="rk">${esc(k)}</div><div class="rv ${mono}">${esc(v)}</div></div>`).join('');
+    card.classList.add('open');
+    card.classList.remove('hidden');
+  }
+
+  if (d.error || d.parseError) {
+    setStatus('warn', '<b>Внимание:</b> ' + esc(d.error || d.parseError) + (d.summary && d.summary.ops ? ' Разобрано операций: ' + d.summary.ops : ''));
+    if(!d.kpi){ return; }
+  }
+  if (!d.kpi) return;
+
+  $('#drop').classList.add('hidden'); // блок загрузки скрываем на странице отчёта
+  $('#results').classList.remove('hidden');
+  document.body.classList.add('report-mode');
+  window.scrollTo(0, 0);
+  renderRiskBadge(d.analysis ? d.analysis.risk : null);
+  renderKpis(d.kpi);
+  renderChart(d.kpi.byMonth || []);
+  renderYears(d.kpi.byYear || [], d.header);
+  renderAnomalies(d.analysis ? d.analysis.anomalies : null);
+  renderRiskCalc(d.analysis ? d.analysis.risk : null);
+  renderTops(d.analysis ? d.analysis.topCredit : [], d.analysis ? d.analysis.topDebit : []);
+  renderStructure(d.analysis ? d.analysis.structure : null);
+  renderConclusion(d.analysis ? d.analysis.conclusion : null);
+  renderOps(d);
+  renderRevenueBlocks(d.analysis && d.analysis.cleanedRevenue ? d.analysis.cleanedRevenue : null);
+}
+
+function renderRiskBadge(risk) {
+  const badge = $('#riskBadge');
+  if (!risk) { badge.classList.add('hidden'); return; }
+  const cls = risk.level === 'Высокий' ? 'risk-high' : risk.level === 'Средний' ? 'risk-medium' : 'risk-low';
+  badge.className = 'risk-badge ' + cls;
+  badge.classList.remove('hidden');
+  const th = risk.thresholds || {};
+  const lim = risk.level === 'Высокий' ? th.high : th.medium;
+  badge.querySelector('.rb-level').textContent = 'РИСК: ' + risk.level.toUpperCase();
+  badge.querySelector('.rb-score').textContent = 'Балл ' + risk.score + (lim ? ' / порог ' + lim : '');
+}
+
+function renderKpis(k) {
+  const compact = (n) => {
+    n = Number(n) || 0;
+    const abs = Math.abs(n);
+    const sign = n < 0 ? '−' : '';
+    if (abs >= 1000000) return { v: sign + (abs / 1000000).toLocaleString('ru-RU', {minimumFractionDigits:2, maximumFractionDigits:2}), u: 'млн ₽' };
+    if (abs >= 1000) return { v: sign + (abs / 1000).toLocaleString('ru-RU', {maximumFractionDigits:1}), u: 'тыс ₽' };
+    return { v: sign + n.toLocaleString('ru-RU', {maximumFractionDigits:2}), u: '₽' };
+  };
+  const rv = (n) => compact(n);
+  const cell = (val, u, label, extra) =>
+    `<div class="kpi"><div class="val">${val} <span class="unit">${u}</span></div><div class="label">${label}</div>${extra||''}</div>`;
+  const pc = rv(k.creditTotal), ps = rv(k.debitTotal), po = rv(k.avgOperation), cr = rv(k.cleanedRevenue);
+  $('#kpis').innerHTML =
+    cell(pc.v, pc.u, 'Поступления', '<div class="sub">' + k.creditOps + ' оп.</div>') +
+    cell(ps.v, ps.u, 'Списания', '<div class="sub">' + k.debitOps + ' оп.</div>') +
+    `<div class="kpi"><div class="val">${k.opsCount}</div><div class="label">Операций</div></div>` +
+    `<div class="kpi"><div class="val">${k.counterparties}</div><div class="label">Контрагентов</div></div>` +
+    cell(po.v, po.u, 'Средняя операция', '') +
+    `<div class="kpi"><div class="val credit">${cr.v} <span class="unit">${cr.u}</span></div><div class="label">Очищенная выручка</div><div class="sub credit">${k.cleanedRevenueShare.toLocaleString('ru-RU',{maximumFractionDigits:1})}% от поступлений</div></div>`;
+}
+
+function renderConclusion(concl) {
+  if(!concl){ $('#conclusion').innerHTML = ''; return; }
+  let html = `<div class="concl-title">${esc(concl.title || 'Аналитическое заключение')}</div>`;
+  if (concl.summary) html += `<div class="concl-text">${esc(concl.summary)}</div>`;
+  if (concl.highlights && concl.highlights.length) {
+    html += `<div class="concl-h">Ключевые показатели</div><ul>${concl.highlights.map(h=>`<li>${esc(h)}</li>`).join('')}</ul>`;
+  }
+  $('#conclusion').innerHTML = html;
+}
+
+function renderChart(byMonth) {
+  if(!byMonth || !byMonth.length){ $('#chart').innerHTML = '<div class="muted">Нет данных по месяцам.</div>'; return; }
+  const maxCR = Math.max(...byMonth.map(v => Math.max(v.credit||0, v.debit||0))) || 1;
+  const netOf = (v) => (v.credit||0) - (v.debit||0);
+  const maxAbsNet = Math.max(...byMonth.map(v => Math.abs(netOf(v))), 1);
+  const canv = document.createElement('canvas');
+  canv.width = 960; canv.height = 240; canv.style.width='100%'; canv.style.height='240px';
+  $('#chart').innerHTML = '';
+  $('#chart').appendChild(canv);
+  const ctx = canv.getContext('2d');
+  const W = canv.width, H = canv.height;
+  const padL=8, padR=8, padT=14, padB=28;
+  ctx.fillStyle='rgba(0,0,0,0)'; ctx.clearRect(0,0,W,H);
+  const n = byMonth.length;
+  const slot = (W-padL-padR)/n;
+  const bw = slot*0.30;
+  const plotTop = padT, plotBot = H-padB, plotH = plotBot - plotTop;
+  // Граница столбцов и нулевая ось чистого результата.
+  const cBaseY = plotTop + plotH*0.7;
+  // Нулевая пунктирная линия.
+  ctx.setLineDash([4,4]); ctx.strokeStyle='#CFD6E0'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(padL, cBaseY); ctx.lineTo(W-padR, cBaseY); ctx.stroke();
+  ctx.setLineDash([]);
+  // Точки (центры столбцов).
+  const xs = byMonth.map((v,i)=> padL + slot*i + slot/2);
+
+  // Столбцы поступлений и списаний.
+  const barTop = (val) => cBaseY - (cBaseY - plotTop) * (val / maxCR);
+  byMonth.forEach((v,i)=>{
+    const x0 = xs[i];
+    const hC = (v.credit||0)/maxCR * (cBaseY - plotTop);
+    const hD = (v.debit||0)/maxCR * (cBaseY - plotTop);
+    ctx.fillStyle='#1E9E6A';
+    ctx.fillRect(x0-bw-0.5, cBaseY-hC, bw, hC);
+    ctx.fillStyle='#C8453B';
+    ctx.fillRect(x0+0.5, cBaseY-hD, bw, hD);
+  });
+
+  // Подписи месяцев.
+  ctx.font='9px system-ui'; ctx.fillStyle='#5E6E7E'; ctx.textAlign='center';
+  byMonth.forEach((v,i)=> ctx.fillText(v.month, xs[i], H-8));
+
+  // Линия чистого результата (по своей шкале, 0 = cBaseY).
+  const netY = (v) => cBaseY - (netOf(v)/maxAbsNet) * (plotH*0.5);
+  // Область под линией (заливка) для наглядности: положительная — фоновым, отрицательная — красным.
+  const netYs = byMonth.map(netY);
+  const step = slot;
+  const area = (ys, color) => {
+    ctx.beginPath();
+    ctx.moveTo(xs[0], ys[0]);
+    ys.forEach((y,i)=>{ if(i) ctx.lineTo(xs[i], y); });
+    // ведём область до нуля
+    ctx.lineTo(xs[xs.length-1], cBaseY);
+    ctx.lineTo(xs[0], cBaseY);
+    ctx.closePath();
+    ctx.fillStyle=color; ctx.fill();
+  };
+  // Заливка области отрицательной части (дефицит) под нулём — сначала, затем положительная.
+  // Для простоты зальём весь диапазон тонкой плёнкой с градиентом по знаку не будем — нарисуем
+  // положительную заливку и отдельно подсветим отрицательные месяцы маркерами.
+  area(netYs, 'rgba(30,158,106,0.12)');
+
+  // Линия + маркеры.
+  ctx.strokeStyle='#256E9F'; ctx.lineWidth=2; ctx.lineJoin='round';
+  ctx.beginPath();
+  netYs.forEach((y,i)=>{ i===0 ? ctx.moveTo(xs[0],y) : ctx.lineTo(xs[i],y); });
+  ctx.stroke();
+  // Подсветка отрицательных месяцев (дефицит) и маркеры.
+  byMonth.forEach((v,i)=>{
+    const y = netYs[i];
+    const neg = netOf(v) < 0;
+    ctx.fillStyle = neg ? '#C8453B' : '#256E9F';
+    ctx.beginPath(); ctx.arc(xs[i], y, 3.2, 0, Math.PI*2); ctx.fill();
+    if (neg) {
+      ctx.fillStyle='rgba(200,69,59,0.10)';
+      ctx.fillRect(xs[i]-bw-1, cBaseY, bw*2+2, plotBot-cBaseY); // подсветка зоны дефицита
+    }
+  });
+
+  // Подписи значений чистого результата.
+  ctx.font='9px system-ui'; ctx.textAlign='center';
+  byMonth.forEach((v,i)=>{
+    const y = netYs[i];
+    const val = netOf(v); if (Math.abs(val) < 1) return;
+    ctx.fillStyle = val < 0 ? '#C8453B' : '#256E9F';
+    const label = (Math.abs(val) >= 1e6 ? (Math.abs(val)/1e6).toFixed(1)+' млн' : Math.round(Math.abs(val)/1e3)+' тыс');
+    if (val < 0) ctx.fillText('−'+label, xs[i], y-5);
+    else ctx.fillText('+'+label, xs[i], y-5);
+  });
+
+  const legend = document.createElement('div');
+  legend.className='legend';
+  legend.innerHTML = '<span><i style="background:#1E9E6A"></i>Поступления</span><span><i style="background:#C8453B"></i>Списания</span><span><i style="background:#256E9F"></i>Чистый результат</span>';
+  $('#chart').appendChild(legend);
+}
+
+// Период выписки в виде «ММ.ГГГГ – ММ.ГГГГ»: из header.period (ДД.ММ.ГГГГ – ДД.ММ.ГГГГ),
+// при недоступности — по годам из byYear.
+function fmtPeriod(period, byYear) {
+  if (period) {
+    const dates = String(period).match(/\d{2}\.\d{2}\.\d{4}/g);
+    if (dates && dates.length >= 2) {
+      const toMY = (d) => d.replace(/^(\d{2})\.(\d{2}\.\d{4})$/, '$2');
+      return toMY(dates[0]) + ' – ' + toMY(dates[dates.length - 1]);
+    }
+  }
+  if (byYear && byYear.length) return byYear.map(y => y.year).join(' – ');
+  return '';
+}
+
+function renderYears(byYear, header) {
+  const elY = $('#yearOver'), elT = $('#yearTable');
+  if(!byYear || !byYear.length){ elY.classList.add('absent'); elY.textContent='Нет данных по годам.'; elT.innerHTML=''; return; }
+  elY.classList.remove('absent');
+  const m = (n)=> new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(n);
+  elY.textContent = 'Период: ' + fmtPeriod(header && header.period, byYear);
+  elT.innerHTML = `<table><thead><tr><th>Год</th><th>Поступления</th><th>Списания</th><th>Чистый результат</th><th>Операций</th><th>Месяцев</th></tr></thead><tbody>
+    ${byYear.map(y=>`<tr>
+      <td>${y.year}</td>
+      <td class="amount pos">${m(y.credit)}</td>
+      <td class="amount neg">${m(y.debit)}</td>
+      <td class="amount ${y.net>=0?'pos':'neg'}">${m(y.net)}</td>
+      <td>${y.ops}</td>
+      <td>${y.months}</td>
+    </tr>`).join('')}
+  </tbody></table>`;
+}
+
+function renderAnomalies(a) {
+  if(!a){ $('#anomalies').innerHTML = '<div class="muted">Аномалии не вычислены.</div>'; return; }
+  const card = (x, cls) => `
+    <div class="anom ${cls}">
+      <div class="anom-head"><span class="lvl">${esc(x.risk || '')}</span><span class="at">${esc(x.text || '')}</span></div>
+      ${x.detail ? `<div class="anom-detail">${esc(x.detail)}</div>` : ''}
+      ${x.reason ? `<div class="anom-reason">${esc(x.reason)}</div>` : ''}
+    </div>`;
+  // Собираем все компьютерные признаки (заглушки внешних источников в отчёте не показываем).
+  const all = [
+    ...(a.critical||[]),
+    ...(a.warning||[]),
+    ...(a.info||[]),
+  ];
+  const order = { 'Критический':0, 'Высокий':1, 'Средний':2, 'Инфо':3 };
+  const clsOf = { 'Критический':'crit', 'Высокий':'warn', 'Средний':'med', 'Инфо':'info' };
+  const sorted = all
+    .filter(x => x && x.risk)
+    .sort((a,b) => (order[a.risk] != null ? order[a.risk] : 9) - (order[b.risk] != null ? order[b.risk] : 9));
+  const blocks = sorted.map(x => card(x, clsOf[x.risk] || 'info'));
+  if(!blocks.length){ $('#anomalies').innerHTML = '<div class="muted">Значимых аномалий не выявлено.</div>'; return; }
+  $('#anomalies').innerHTML = blocks.join('');
+}
+
+function renderRiskCalc(risk) {
+  const box = $('#riskCalc');
+  if (!box) return;
+  if (!risk) { box.innerHTML = ''; return; }
+  const th = risk.thresholds || {};
+  const w = risk.weights || {};
+  const order = { 'Критический': 0, 'Высокий': 1, 'Средний': 2, 'Инфо': 3 };
+  const factors = (risk.factors || []).slice().sort((a, b) => (order[a.risk] != null ? order[a.risk] : 9) - (order[b.risk] != null ? order[b.risk] : 9));
+  const lvlCls = { 'Критический': 'rc-crit', 'Высокий': 'rc-high', 'Средний': 'rc-med', 'Инфо': 'rc-info' };
+  const fmt = (n) => new Intl.NumberFormat('ru-RU').format(n);
+  let table = '';
+  if (factors.length) {
+    table = '<table class="rc-table"><thead><tr><th>Признак</th><th>Уровень</th><th class="rc-num">Вес</th></tr></thead><tbody>' +
+      factors.map(f => `<tr><td>${esc(f.text || '')}</td><td><span class="rc-lvl ${lvlCls[f.risk] || ''}">${esc(f.risk || '')}</span></td><td class="rc-num">${fmt(f.weight)}</td></tr>`).join('') +
+      '</tbody><tfoot>' +
+      `<tr><td colspan="2">Итого балл</td><td class="rc-num">${fmt(risk.score)}</td></tr>` +
+      (th.high != null ? `<tr><td colspan="2">Порог уровня «Высокий»</td><td class="rc-num">${fmt(th.high)}</td></tr>` : '') +
+      (th.medium != null ? `<tr><td colspan="2">Порог уровня «Средний»</td><td class="rc-num">${fmt(th.medium)}</td></tr>` : '') +
+      '</tfoot></table>';
+  } else {
+    table = '<p class="rc-formula">Сработавших признаков нет — балл 0, уровень «Низкий».</p>';
+  }
+  const weightsText = ['Критический', 'Высокий', 'Средний', 'Инфо'].filter(k => w[k] != null).map(k => `${k.toLowerCase()} — ${w[k]}`).join(', ');
+  const highT = th.high != null ? th.high : 40;
+  const medT = th.medium != null ? th.medium : 10;
+  box.innerHTML =
+    '<details class="risk-calc">' +
+    '<summary>Как рассчитан риск</summary>' +
+    '<div class="rc-body">' +
+      `<p class="rc-formula">Балл риска — сумма весов сработавших признаков. Веса: ${weightsText}. ` +
+      `Уровень: «Высокий» — от ${fmt(highT)} баллов, «Средний» — от ${fmt(medT)}, ниже — «Низкий». ` +
+      `Сейчас: ${fmt(risk.score)} → «${esc(risk.level)}».</p>` +
+      table +
+      '<p class="rc-note">Признаки-заготовки (требуют внешних источников) в расчёт не входят. Оценка справочная: признак — основание для проверки, а не факт нарушения.</p>' +
+    '</div></details>';
+}
+
+function renderTops(cr, db) {
+  const m = (n)=> new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0}).format(n);
+  const row = (v) => `<div class="list-row">
+      <div><div class="nm">${esc(v.name||'—')}</div>
+      <div class="bar"><i style="width:${Math.min(100, v.sharePct||0)}%"></i></div></div>
+      <div class="amt">${m(v.sum)} ₽</div></div>`;
+  $('#top-credit').innerHTML = cr.length ? cr.map(row).join('') : '<div class="muted">—</div>';
+  $('#top-debit').innerHTML = db.length ? db.map(row).join('') : '<div class="muted">—</div>';
+}
+
+function renderStructure(st) {
+  if (!st) { $('#struct-credit').innerHTML = ''; $('#struct-debit').innerHTML = ''; return; }
+  const m = (n)=> new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0}).format(n);
+  const rows = (arr, amountKey, shareKey) => arr.map(c => `
+    <div class="list-row">
+      <div>
+        <div class="nm" style="color:${c.color}">${esc(c.label)}</div>
+        <div class="bar"><i style="width:${Math.min(100,c[shareKey] || 0)}%;background:${c.color}"></i></div>
+      </div>
+      <div class="amt">${m(c[amountKey] || 0)} ₽</div>
+    </div>`).join('');
+  $('#struct-credit').innerHTML = st.byCategory.length ? rows([...st.byCategory].filter(c=>c.credit>0).sort((a,b)=>b.credit-a.credit), 'credit', 'shareCredit') : '<div class="muted">—</div>';
+  $('#struct-debit').innerHTML = st.byCategory.length ? rows([...st.byCategory].filter(c=>c.debit>0).sort((a,b)=>b.debit-a.debit), 'debit', 'shareDebit') : '<div class="muted">—</div>';
+}
+
+// --- операции ---
+let opsCache = [], filtered = [];
+function renderOps(d){ opsCache = d.allOps || d.ops || []; bindOpsTabs(); applyFilterIfMounted(); }
+
+function bindOpsTabs() {
+  document.querySelectorAll('[data-ops-view]').forEach(t => {
+    if (t.dataset._bound) return;
+    t.dataset._bound = '1';
+    t.addEventListener('click', () => {
+      const view = t.dataset.opsView;
+      document.querySelectorAll('[data-ops-view]').forEach(x => x.classList.remove('active'));
+      t.classList.add('active');
+      document.querySelectorAll('.ops-view').forEach(v => {
+        v.classList.toggle('hidden', v.dataset.view !== view);
+      });
+      if (view === 'months') {
+        const kpi = DATA ? DATA.kpi : null;
+        if (kpi && kpi.byMonth) renderByMonth(kpi.byMonth);
+      } else {
+        applyFilterIfMounted();
+      }
+    });
+  });
+}
+
+function applyFilter() {
+  const q = ($('#search').value||'').toLowerCase();
+  const dir = $('#dir-filter').value;
+  filtered = opsCache.filter(o => {
+    if (dir && o.direction !== dir) return false;
+    if (!q) return true;
+    return (o.counterparty||'').toLowerCase().includes(q) ||
+           (o.counterpartyInn||'').includes(q) ||
+           (o.purpose||'').toLowerCase().includes(q) ||
+           (o.date||'').includes(q);
+  });
+  const m = (n)=> new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(n);
+  const tbody = document.querySelector('#ops-table tbody');
+  if (!tbody) return;
+  tbody.innerHTML = filtered.map(o => `<tr>
+    <td>${o.date||''}</td>
+    <td class="amount ${o.direction==='credit'?'pos':'neg'}">${o.direction==='credit'?'+':'−'}${m(o.amount||0)}</td>
+    <td title="${esc(o.counterparty||'')}">${esc(o.counterparty||'—')}</td>
+    <td>${esc(o.counterpartyInn||'—')}</td>
+    <td title="${esc(o.counterpartyBank||'')}">${esc(o.counterpartyBank||'—')}</td>
+    <td>${esc(o.docNumber||'')}</td>
+    <td title="${esc(o.purpose||'')}">${esc(o.purpose||'—')}</td>
+  </tr>`).join('') || '<tr><td colspan="7" class="muted" style="text-align:center">Нет операций</td></tr>';
+  const c = $('#count'); if (c) c.textContent = filtered.length + ' оп.';
+}
+function applyFilterIfMounted(){ if ($('#ops-table')) applyFilter(); }
+let SEARCH_TM;
+
+// --- события таблицы операций ---
+const _opsSearch = $('#search');
+if (_opsSearch) _opsSearch.addEventListener('input', () => { clearTimeout(SEARCH_TM); SEARCH_TM = setTimeout(applyFilter, 150); });
+const _opsFilter = $('#dir-filter');
+if (_opsFilter) _opsFilter.addEventListener('change', applyFilter);
+applyFilter();
+
+function renderByMonth(byMonth) {
+  const area = $('#monthsWrap');
+  if (!area) return;
+  if (!byMonth || !byMonth.length) { area.innerHTML = '<div class="muted" style="padding:16px">Нет данных по месяцам.</div>'; return; }
+  const m = (n) => new Intl.NumberFormat('ru-RU', {maximumFractionDigits:2}).format(n);
+  const rows = byMonth.map(v => {
+    const net = (v.credit || 0) - (v.debit || 0);
+    return '<tr><td>' + v.month + '</td><td class="amount pos">' + m(v.credit || 0) + '</td><td class="amount neg">' + m(v.debit || 0) + '</td><td class="amount ' + (net >= 0 ? 'pos' : 'neg') + '">' + m(net) + '</td></tr>';
+  }).join('');
+  const totalC = byMonth.reduce((s, v) => s + (v.credit || 0), 0);
+  const totalD = byMonth.reduce((s, v) => s + (v.debit || 0), 0);
+  const net = totalC - totalD;
+  area.innerHTML = '<div class="rows"><table><thead><tr><th>Месяц</th><th>Поступления</th><th>Списания</th><th>Чистый результат</th></tr></thead><tbody>' + rows + '</tbody><tfoot><tr><td><b>Всего</b></td><td class="amount pos"><b>' + m(totalC) + '</b></td><td class="amount neg"><b>' + m(totalD) + '</b></td><td class="amount ' + (net >= 0 ? 'pos' : 'neg') + '"><b>' + m(net) + '</b></td></tr></tfoot></table></div>';
+}
+
+// --- блоки очищенной выручки ---
+let REV_DATA = { in: [], out: [] };
+
+function renderRevenueBlocks(rev) {
+  REV_DATA = { in: rev && rev.inOps || [], out: rev && rev.excludedOps || [] };
+  showRevView('in', 'months');
+  showRevView('out', 'months');
+  // Делегируем события вкладок одного блока
+  ['in', 'out'].forEach(which => {
+    document.querySelectorAll(`.tab[data-rev="${which}"]`).forEach(t => {
+      // Опасный: дубликаты слушателей при перезагрузке
+      if (t.dataset._bound) return;
+      t.dataset._bound = '1';
+      t.addEventListener('click', () => {
+        document.querySelectorAll(`.tab[data-rev="${which}"]`).forEach(x => x.classList.remove('active'));
+        t.classList.add('active');
+        showRevView(which, t.dataset.view);
+      });
+    });
+  });
+}
+
+function showRevView(which, view) {
+  const area = $('#rev-' + which + '-area');
+  if (!area) return;
+  const ops = REV_DATA[which];
+  if (view === 'months') {
+    area.innerHTML = revMonthsTable(ops);
+  } else {
+    area.innerHTML = revOpsTable(ops, which);
+  }
+}
+
+function revMonthsTable(ops) {
+  const m = (n) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(n);
+  if (!ops || !ops.length) return '<div class="muted" style="padding:16px">Нет данных.</div>';
+  const months = {};
+  for (const o of ops) {
+    if (!o.date) continue;
+    const key = o.date.slice(3); // MM.YYYY
+    months[key] = months[key] || { credit: 0, ops: 0 };
+    months[key].credit = (months[key].credit || 0) + (o.amount || 0);
+    months[key].ops++;
+  }
+  const keys = Object.keys(months).sort((a, b) => {
+    const [mm1, y1] = a.split('.').map(Number);
+    const [mm2, y2] = b.split('.').map(Number);
+    return (y1 * 100 + mm1) - (y2 * 100 + mm2);
+  });
+  const rows = keys.map(k => {
+    const v = months[k];
+    return `<tr><td>${k}</td><td class="amount pos">${m(v.credit)}</td><td>${v.ops}</td></tr>`;
+  }).join('');
+  const total = ops.reduce((s, o) => s + (o.amount || 0), 0);
+  return `<div class="rows"><table><thead><tr><th>Месяц</th><th>Сумма</th><th>Операций</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td><b>Всего</b></td><td class="amount pos"><b>${m(total)}</b></td><td><b>${ops.length}</b></td></tr></tfoot></table></div>`;
+}
+
+function revOpsTable(ops, which) {
+  const m = (n) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(n);
+  if (!ops || !ops.length) return '<div class="muted" style="padding:16px">Нет операций.</div>';
+  const rows = ops.map(o => {
+    const reason = (which === 'out' && o.reason) ? `<div class="rev-reason">${esc(o.reason)}</div>` : '';
+    return `<tr>
+      <td>${o.date || ''}</td>
+      <td class="amount pos">+${m(o.amount || 0)}</td>
+      <td title="${esc(o.counterparty || '')}">${esc(o.counterparty || '—')}</td>
+      <td>${esc(o.counterpartyInn || '—')}</td>
+      <td title="${esc(o.purpose || '')}">${esc(o.purpose || '—')}</td>
+      ${which === 'out' ? `<td class="rev-reason" style="max-width:220px;white-space:normal">${esc(o.reason || '')}</td>` : ''}
+    </tr>`;
+  }).join('');
+  const colspan = which === 'out' ? 6 : 5;
+  const thead = which === 'out'
+    ? `<tr><th>Дата</th><th>Сумма</th><th>Контрагент</th><th>ИНН</th><th>Назначение</th><th>Причина исключения</th></tr>`
+    : `<tr><th>Дата</th><th>Сумма</th><th>Контрагент</th><th>ИНН</th><th>Назначение</th></tr>`;
+  return `<div class="rows"><table><thead>${thead}</thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+</script>
+</body>
+</html>

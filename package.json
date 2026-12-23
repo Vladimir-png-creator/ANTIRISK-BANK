@@ -1,0 +1,9 @@
+{
+  "name": "bank-analyzer",
+  "version": "2.0.0",
+  "description": "Анализ банковских выписок по расчётным счетам (локальный веб-интерфейс)",
+  "main": "server/server.cjs",
+  "scripts": {
+    "start": "multitool-node server/server.cjs"
+  }
+}

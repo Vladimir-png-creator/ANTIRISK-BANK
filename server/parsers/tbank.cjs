@@ -1,0 +1,161 @@
+"use strict";
+
+// Парсер выписки Т-Банка (АО «ТБанк», бывш. Тинькофф) (PDF).
+// Блочный формат. Каждая операция начинается строкой:
+//   ДД.ММ.ГГГГ Вид: N
+// Далее поля (Номер, Дата, ИНН/КПП, Счёт, БИК, Банк, К/С), многострочное
+// содержание операции и сумма (число с плавающей точкой) в конце блока.
+// Направление (поступление/списание) определяется по маркерам содержания и
+// корректируется под контрольные суммы "Обороты по дебету/кредиту".
+
+const RUBS = (n) => Math.round(n * 100) / 100;
+const BLOCK_START = /^(\d{2}\.\d{2}\.\d{4})\s+Вид:\s*(\d+)\s*$/;
+const CREDIT_MARKERS = [/зачислени/i, /поступлен/i, /эквайринг/i, /возврат/i, /выручк/i, /пополнени/i];
+
+function parse(textPages, meta) {
+  const lines = flatten(textPages);
+  const ownAccount = detectOwnAccount(textPages[0] || "");
+  const header = { bank: "АО «ТБанк»", account: ownAccount };
+
+  const ops = [];
+  const blocks = splitBlocks(lines);
+  for (const block of blocks) {
+    const op = parseBlock(block, ownAccount);
+    if (op) ops.push(op);
+  }
+
+  const sums = parseHeaderSums(textPages.join("\n"));
+  // Отбрасываем заведомо испорченные операции (сумма больше контрольного оборота)
+  const cap = sums ? (Math.max(sums.debit || 0, sums.credit || 0)) * 1.5 : Infinity;
+  const cleanOps = ops.filter((o) => o.amount <= cap);
+  if (sums && cleanOps.length) resolveDirections(cleanOps, sums);
+
+  return { ops: cleanOps, header, ownAccount };
+}
+
+function detectOwnAccount(firstPage) {
+  const m = /Выписка по счету №\s*(\d{20})/i.exec(firstPage || "");
+  return m ? m[1] : null;
+}
+
+function splitBlocks(lines) {
+  const blocks = [];
+  let cur = null;
+  for (const line of lines) {
+    if (BLOCK_START.test(line)) {
+      if (cur) blocks.push(cur);
+      cur = { first: line, rest: [] };
+      continue;
+    }
+    if (cur) cur.rest.push(line);
+  }
+  if (cur) blocks.push(cur);
+  return blocks;
+}
+
+function parseBlock(block, ownAccount) {
+  const m = BLOCK_START.exec(block.first);
+  if (!m) return null;
+  const date = m[1];
+  const vo = m[2];
+
+  const text = block.rest.join("\n");
+  // поля
+  const docM = /Номер:\s*(\d+)/i.exec(text);
+  const docNumber = docM ? docM[1] : null;
+  const innM = /ИНН\/КПП:\s*(\d{10,12})/i.exec(text);
+  const inn = innM ? innM[1] : null;
+  const accM = /Счёт:\s*(\d{20})/i.exec(text);
+  const acc = accM ? accM[1] : null;
+  const bikM = /БИК:\s*(\d{9})/i.exec(text);
+  const bik = bikM ? bikM[1] : null;
+  const bankM = /Банк:\s*([^\n]+)/i.exec(text);
+  const bank = bankM ? clean(bankM[1]) : null;
+
+  const _tsize = Math.min(3, 300); // сумма в конце блока — последнее число с точкой
+  // Ищем сумму: последняя строка с числом, если она не про "Остаток"/"Обороты".
+  let amount = null;
+  for (let i = block.rest.length - 1; i >= 0; i--) {
+    const t = block.rest[i].trim();
+    if (!t) continue;
+    if (/^(Остаток|Обороты|Всего|Итого)/i.test(t)) continue;
+    const nums = t.match(/(\d{1,3}(?:[ \u00A0]?\d{3})*\.\d{2})/);
+    if (nums) { amount = parseAmt(nums[1]); break; }
+  }
+  if (amount == null) return null;
+
+  // содержание: всё, кроме известных полей и "Остаток..." строк
+  const content = extractContent(block.rest);
+  const purpose = content;
+
+  let counterparty = null;
+  const firstRest = block.rest.find((l) => l.trim() && !/^(Номер|Дата|ИНН\/КПП|Счёт|БИК|Банк|К\/С|Дата операции|Остаток)/i.test(l.trim()));
+  counterparty = firstRest ? clean(firstRest) : null;
+
+  const direction = isCredit(purpose) ? "credit" : "debit";
+
+  return {
+    date,
+    direction,
+    amount,
+    counterparty,
+    counterpartyInn: inn,
+    counterpartyAccount: acc,
+    ownAccount,
+    bik,
+    counterpartyBank: bank,
+    docNumber,
+    vo,
+    purpose,
+  };
+}
+
+function extractContent(restLines) {
+  const out = [];
+  for (const l of restLines) {
+    const t = l.trim();
+    if (!t) continue;
+    if (/^(Номер|Дата|ИНН\/КПП|Счёт:|БИК:|Банк:|К\/С:|Дата операции|Остаток)/i.test(t)) continue;
+    if (/^\d{1,3}(?:[ \u00A0]?\d{3})*\.\d{2}$/.test(t)) continue; // сумма
+    out.push(t);
+  }
+  return out.join(" ");
+}
+
+function isCredit(p) { return p ? CREDIT_MARKERS.some((re) => re.test(p)) : false; }
+
+function parseHeaderSums(text) {
+  const d = /Обороты по дебету:\s*([\d\s\u00A0]*\d\.\d{2})/i.exec(text);
+  const c = /Обороты по кредиту:\s*([\d\s\u00A0]*\d\.\d{2})/i.exec(text);
+  if (!d && !c) return null;
+  return { debit: d ? parseAmt(d[1]) : null, credit: c ? parseAmt(c[1]) : null };
+}
+
+function resolveDirections(ops, sums) {
+  if (!sums.debit || !sums.credit) return;
+  const targetC = sums.credit;
+  const sumC = () => sumOf(ops, "credit");
+  if (Math.abs(sumC() - targetC) < 0.5) return;
+  for (let iter = 0; iter < ops.length * 3; iter++) {
+    const cur = sumC();
+    if (Math.abs(cur - targetC) < 0.5) break;
+    let bestDelta = 0, bestOp = null, bestFlip = null;
+    for (const o of ops) {
+      for (const flip of ["credit", "debit"]) {
+        if (o.direction === flip) continue;
+        const after = Math.abs(targetC - (cur + (flip === "credit" ? o.amount : -o.amount)));
+        const delta = Math.abs(targetC - cur) - after;
+        if (delta > bestDelta) { bestDelta = delta; bestOp = o; bestFlip = flip; }
+      }
+    }
+    if (!bestOp || bestDelta <= 0) break;
+    bestOp.direction = bestFlip;
+  }
+}
+
+function sumOf(ops, dir) { return ops.filter((o) => o.direction === dir).reduce((s, o) => s + o.amount, 0); }
+function parseAmt(s) { return RUBS(parseFloat(s.replace(/[ \u00A0]/g, ""))); }
+function flatten(textPages) { const out = []; for (const p of textPages) { for (let raw of String(p || "").split("\n")) { const line = raw.replace(/\r/g, "").trim(); if (!line) continue; out.push(line.replace(/[ \u00A0]+/g, " ")); } } return out; }
+function clean(s) { return String(s || "").replace(/\s+/g, " ").trim(); }
+
+module.exports = { parse, formatId: "tbank" };
