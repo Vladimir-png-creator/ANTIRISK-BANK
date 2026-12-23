@@ -1,33 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-
-const PDFIUM_VENDOR_PATH = path.join(
-  os.homedir(),
-  ".config",
-  "gigatool",
-  "skills",
-  "pdf-to-epub",
-  "vendor",
-  "index.cjs"
-);
-
-// Загружаем PDFiumLibrary из пакета MultiTool pdf-to-epub, если доступен.
-let PDFiumLibrary = null;
-let libraryError = null;
-
-try {
-  PDFiumLibrary = require(PDFIUM_VENDOR_PATH).PDFiumLibrary;
-} catch (e) {
-  libraryError = e.message;
-  PDFiumLibrary = null;
-}
-
-function pdfRuntimeAvailable() {
-  return Boolean(PDFiumLibrary && !libraryError);
-}
+const { PDFiumLibrary, pdfRuntimeAvailable, pdfRuntimeError } = require("./pdfium.cjs");
 
 /**
  * Извлекает текст из PDF-файла постранично.
@@ -36,7 +10,7 @@ function pdfRuntimeAvailable() {
  */
 async function extractPdfText(filePath) {
   if (!pdfRuntimeAvailable()) {
-    throw new Error("Рантайм PDFium недоступен: " + (libraryError || "неизвестная ошибка"));
+    throw new Error("Рантайм PDFium недоступен: " + (pdfRuntimeError() || "неизвестная ошибка"));
   }
 
   const bytes = fs.readFileSync(filePath);
@@ -84,4 +58,4 @@ function safe(s) {
   return s == null ? "" : String(s);
 }
 
-module.exports = { extractPdfText, pdfRuntimeAvailable, pdfRuntimeError: () => libraryError };
+module.exports = { extractPdfText, pdfRuntimeAvailable, pdfRuntimeError };

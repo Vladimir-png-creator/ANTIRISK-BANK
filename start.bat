@@ -1,35 +1,31 @@
 @echo off
-rem Bank Analyzer - launcher (ASCII only, no BOM).
+rem ANTIRISK - Bank statement check - launcher (ASCII only, no BOM).
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 set PORT=8090
-set RUNTIME=C:\Users\User\AppData\Local\Programs\MultiTool\resources\skill-runtime\multitool-node.cmd
-set APPNODE=C:\Users\User\AppData\Local\Programs\MultiTool\MultiTool.exe
 
-if not exist "%RUNTIME%" (
-  echo [warn] multitool-node not found: "%RUNTIME%"
-  echo [warn] MultiTool may have been reinstalled/updated.
-  echo [warn] Try: "%RUNTIME%" server\server.cjs
-  echo.
+rem --- JavaScript runtime: bundled node.exe first, then system/MultiTool ---
+set "RUNTIME="
+if exist "%~dp0node\node.exe" set "RUNTIME=%~dp0node\node.exe"
+if not defined RUNTIME (
+  where node >nul 2>nul
+  if not errorlevel 1 set "RUNTIME=node"
+)
+if not defined RUNTIME if defined GIGATOOL_NODE set "RUNTIME=%GIGATOOL_NODE%"
+if not defined RUNTIME if defined MULTITOOL_NODE set "RUNTIME=%MULTITOOL_NODE%"
+if not defined RUNTIME if exist "%LOCALAPPDATA%\Programs\MultiTool\resources\skill-runtime\multitool-node.cmd" (
+  set "RUNTIME=%LOCALAPPDATA%\Programs\MultiTool\resources\skill-runtime\multitool-node.cmd"
+)
+if not defined RUNTIME (
+  echo [warn] JavaScript runtime not found.
+  echo [warn] Expected: "%~dp0node\node.exe" ^(bundled^) or node on PATH.
   pause
   exit /b 2
 )
 
-rem When launched from Explorer, GIGATOOL_NODE/MULTITOOL_NODE are not set and
-rem there may be no system node. Point the launcher at the MultiTool runtime.
-if not defined GIGATOOL_NODE if not defined MULTITOOL_NODE (
-  if exist "%APPNODE%" set "GIGATOOL_NODE=%APPNODE%"
-)
-if not defined GIGATOOL_NODE if not defined MULTITOOL_NODE (
-  where node >nul 2>nul && set "GIGATOOL_NODE=node"
-)
-if not defined GIGATOOL_NODE if not defined MULTITOOL_NODE (
-  echo [warn] JavaScript runtime not found: "%APPNODE%" missing and no node on PATH.
-  echo [warn] Install/reinstall MultiTool or install Node.js.
-  pause
-  exit /b 2
-)
+rem MultiTool runtime is Electron-as-Node: needs ELECTRON_RUN_AS_NODE.
+if /i "!RUNTIME:~-4!"==".exe" if "!RUNTIME:MultiTool=!" neq "!RUNTIME!" set "ELECTRON_RUN_AS_NODE=1"
 
 rem Port check: if already in use, just open the browser.
 netstat -ano | findstr ":%PORT% " | findstr "LISTENING" > nul
@@ -39,7 +35,7 @@ if not errorlevel 1 (
 )
 
 rem Spawn the server detached (hidden), so it survives this window closing.
-powershell.exe -NoProfile -WindowStyle Hidden -Command "Start-Process -FilePath '%RUNTIME%' -ArgumentList 'server\server.cjs' -WorkingDirectory '%cd%' -WindowStyle Hidden"
+powershell.exe -NoProfile -WindowStyle Hidden -Command "Start-Process -FilePath '!RUNTIME!' -ArgumentList 'server\server.cjs' -WorkingDirectory '%cd%' -WindowStyle Hidden"
 
 rem Wait for the server to answer HTTP (up to 20 seconds).
 set /a WAIT=0
@@ -50,7 +46,7 @@ if not errorlevel 1 goto open_browser
 set /a WAIT+=1
 if %WAIT% GEQ 20 (
   echo [warn] Server did not open port %PORT% within 20 seconds.
-  echo [warn] Run manually: "%RUNTIME%" server\server.cjs
+  echo [warn] Run manually: "!RUNTIME!" server\server.cjs
   pause
   exit /b 4
 )

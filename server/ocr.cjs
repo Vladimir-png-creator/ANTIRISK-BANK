@@ -11,10 +11,10 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const PDFiumLibrary = require(
-  path.join(os.homedir(), ".config", "gigatool", "skills", "pdf-to-epub", "vendor", "index.cjs")
-).PDFiumLibrary;
+const { getPdfium } = require("./pdfium.cjs");
 const { encodePng } = require("./ocr-png.cjs");
+
+const PDFiumLibrary = getPdfium();
 
 const OCR_PS1 = path.join(__dirname, "ocr-worker.ps1");
 const PWSH = process.env.SystemRoot

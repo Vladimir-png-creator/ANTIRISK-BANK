@@ -14,7 +14,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 const ROOT = path.join(__dirname, "..");
 
 // Имя JSON-файла с настройками обновления (desktop-version.json).
@@ -25,6 +25,14 @@ const FILES = [
   "start.bat",
   "package.json",
   "README.md",
+  "server/pdfium.cjs",
+  "server/vendor/pdfium/index.cjs",
+  "server/vendor/pdfium/pdfium.wasm",
+  "server/vendor/pdfium/jszip.bundle.cjs",
+  "server/vendor/pdfium/xml.cjs",
+  "server/vendor/pdfium/LICENSE.md",
+  "server/vendor/pdfium/THIRD_PARTY_NOTICES.md",
+  "server/vendor/pdfium/XML-LICENSE",
   "server/server.cjs",
   "server/bank-detection.cjs",
   "server/ocr.cjs",
@@ -81,6 +89,34 @@ async function httpGet(url, timeoutMs) {
   } catch (e) {
     return { ok: false, error: String(e && e.message || e) };
   }
+}
+
+async function httpGetBuffer(url, timeoutMs) {
+  // То же, что httpGet, но для бинарных файлов (wasm/png/...).
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs || 60000);
+    const res = await fetch(url, {
+      redirect: "follow",
+      signal: ctrl.signal,
+      headers: { "Accept": "*/*", "User-Agent": "AntiriskBank/" + VERSION },
+    });
+    clearTimeout(t);
+    if (!res.ok) return { ok: false, error: "HTTP " + res.status };
+    const ab = await res.arrayBuffer();
+    return { ok: true, buf: Buffer.from(ab) };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
+}
+
+// Безопасный относительный путь внутри папки приложения.
+function isSafeRel(name) {
+  if (!name || typeof name !== "string") return false;
+  if (/^[\\/]/.test(name)) return false;
+  if (name.includes("..")) return false;
+  if (/^[a-zA-Z]:/.test(name)) return false;
+  return !/[<>:"|?*]/.test(name);
 }
 
 // Минимальная реализация SemVer-сравнения: только major.minor.patch.
@@ -152,27 +188,35 @@ async function applyUpdate() {
   const tag = info.tag;
 
   for (const name of info.files) {
-    if (!name || /[\\/]/.test(name)) { continue; }
+    if (!isSafeRel(name)) { continue; }
     const target = path.join(ROOT, name);
+    if (!path.resolve(target).startsWith(path.resolve(ROOT) + path.sep)) { continue; }
     const remoteUrl = `https://raw.githubusercontent.com/${repo}/${tag}/${name}`;
-    const r = await httpGet(remoteUrl, 30000);
-    if (!r.ok) {
-      failed.push(name);
-      continue;
-    }
-    // Проверка, что скачался текстовый файл, а не HTML-страница ошибки
-    if (/^\s*</.test(r.text.slice(0, 200)) || r.text.length < 50) {
-      failed.push(name);
-      continue;
+    const binary = /\.(wasm|png|ico|exe|zip|jpg|jpeg|gif)$/i.test(name);
+    let data = null;
+    if (binary) {
+      const rb = await httpGetBuffer(remoteUrl, 60000);
+      if (!rb.ok) { failed.push(name); continue; }
+      data = rb.buf;
+    } else {
+      const r = await httpGet(remoteUrl, 30000);
+      if (!r.ok) { failed.push(name); continue; }
+      // Проверка, что скачался текстовый файл, а не HTML-страница ошибки
+      if (/^\s*</.test(r.text.slice(0, 200)) || r.text.length < 50) {
+        failed.push(name);
+        continue;
+      }
+      data = Buffer.from(r.text, "utf8");
     }
     try {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
       // Бэкап текущего файла
       if (fs.existsSync(target)) {
         try {
           fs.copyFileSync(target, target + ".bak");
         } catch (_) { /* не фатально */ }
       }
-      fs.writeFileSync(target, r.text, "utf8");
+      fs.writeFileSync(target, data);
       downloaded.push(name);
     } catch (e) {
       failed.push(name);

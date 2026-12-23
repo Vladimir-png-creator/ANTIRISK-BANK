@@ -8,3 +8,6 @@ index.html.bak-*
 desktop-version.json.bak
 server/*.bak
 public/*.bak
+
+# Portable Node runtime: лежит в релизном архиве, в git не храним (96 МБ)
+node/
