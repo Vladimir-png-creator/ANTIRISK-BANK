@@ -14,7 +14,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const VERSION = "2.1.1";
+const VERSION = "2.2.0";
 const ROOT = path.join(__dirname, "..");
 
 // Имя JSON-файла с настройками обновления (desktop-version.json).
