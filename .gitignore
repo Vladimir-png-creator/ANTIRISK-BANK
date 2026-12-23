@@ -12,3 +12,8 @@ public/*.bak
 # Portable Node runtime: лежит в релизном архиве, в git не храним (96 МБ)
 node/
 server.log
+
+# PS-версия: локальные логи/бэкапы
+ps-edition/server.log
+ps-edition/**/*.bak
+ps-edition/**/*.bak-*
