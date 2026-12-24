@@ -126,6 +126,8 @@ function Send-Bytes($stream, [int]$code, [string]$contentType, [byte[]]$body, $e
   elseif ($code -eq 403) { $reason = 'Forbidden' }
   elseif ($code -eq 404) { $reason = 'Not Found' }
   elseif ($code -eq 405) { $reason = 'Method Not Allowed' }
+  elseif ($code -eq 413) { $reason = 'Payload Too Large' }
+  elseif ($code -eq 422) { $reason = 'Unprocessable Entity' }
   elseif ($code -eq 500) { $reason = 'Internal Server Error' }
   if ($null -eq $body) { $body = New-Object byte[] 0 }
   $sb = New-Object System.Text.StringBuilder
@@ -206,6 +208,12 @@ function Read-HttpRequest($client) {
   $contentLength = 0
   if ($headers.ContainsKey('content-length')) { [void][int]::TryParse([string]$headers['content-length'], [ref]$contentLength) }
   if ($contentLength -lt 0) { $contentLength = 0 }
+  # Ограничение размера тела запроса: /api/pdf — 32 МБ, остальные — 128 МБ.
+  $maxBody = 128MB
+  if ($pathname -eq '/api/pdf') { $maxBody = 32MB }
+  if ($contentLength -gt $maxBody) {
+    return @{ method = $method; path = $pathname; query = $query; headers = $headers; body = (New-Object byte[] 0); stream = $stream; tooLarge = $true }
+  }
   $bodyStart = $headerEnd + 4
   $haveBody = $total - $bodyStart
   if ($haveBody -lt 0) { $haveBody = 0 }
@@ -342,7 +350,12 @@ function Handle-Ocr($stream, [byte[]]$body) {
     $pages = Invoke-WindowsOcrPdf $body
     Send-Json $stream 200 @{ ok = $true; pages = @($pages) }
   } catch {
-    Send-Json $stream 500 @{ error = $_.Exception.Message }
+    $msg = $_.Exception.Message
+    if ($msg -like 'Слишком много страниц*') {
+      Send-Json $stream 422 @{ error = ($msg + '. Разбейте файл на части до 80 страниц или загрузите выписку с текстовым слоем.') }
+    } else {
+      Send-Json $stream 500 @{ error = $msg }
+    }
   }
 }
 
@@ -501,6 +514,10 @@ function Handle-Client($client) {
   $p = $req.path
   if ($m -ne 'GET' -and -not (Test-SameOriginRequest $req)) {
     Send-Json $s 403 @{ error = 'Запрос отклонён: разрешены только локальные запросы этой страницы' }
+    return
+  }
+  if ($req.tooLarge) {
+    Send-Json $s 413 @{ error = 'Слишком большой размер запроса' }
     return
   }
   if ($m -eq 'GET' -and $p -eq '/api/formats') {

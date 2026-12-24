@@ -1122,33 +1122,30 @@ function renderRiskCalc(risk) {
   if (!box) return;
   if (!risk) { box.innerHTML = ''; return; }
   const th = risk.thresholds || {};
-  const w = risk.weights || {};
-  const order = { 'Критический': 0, 'Высокий': 1, 'Средний': 2, 'Инфо': 3 };
-  const factors = (risk.factors || []).slice().sort((a, b) => (order[a.risk] != null ? order[a.risk] : 9) - (order[b.risk] != null ? order[b.risk] : 9));
+  const parts = (risk.parts || risk.factors || []).slice();
   const lvlCls = { 'Критический': 'rc-crit', 'Высокий': 'rc-high', 'Средний': 'rc-med', 'Инфо': 'rc-info' };
   const fmt = (n) => new Intl.NumberFormat('ru-RU').format(n);
+  const fmtP = (n) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(n);
   let table = '';
-  if (factors.length) {
-    table = '<table class="rc-table"><thead><tr><th>Признак</th><th>Уровень</th><th class="rc-num">Вес</th></tr></thead><tbody>' +
-      factors.map(f => `<tr><td>${esc(f.text || '')}</td><td><span class="rc-lvl ${lvlCls[f.risk] || ''}">${esc(f.risk || '')}</span></td><td class="rc-num">${fmt(f.weight)}</td></tr>`).join('') +
+  if (parts.length) {
+    table = '<table class="rc-table"><thead><tr><th>Признак</th><th>Уровень</th><th class="rc-num">Находок</th><th class="rc-num">p, %</th><th class="rc-num">Вклад</th></tr></thead><tbody>' +
+      parts.map(f => `<tr><td>${esc(f.text || '')}</td><td><span class="rc-lvl ${lvlCls[f.risk] || ''}">${esc(f.risk || '')}</span></td><td class="rc-num">${f.count != null ? fmt(f.count) : '—'}</td><td class="rc-num">${fmtP(f.p != null ? f.p : 0)}</td><td class="rc-num">${fmt(f.weight != null ? f.weight : 0)}</td></tr>`).join('') +
       '</tbody><tfoot>' +
-      `<tr><td colspan="2">Итого балл</td><td class="rc-num">${fmt(risk.score)}</td></tr>` +
-      (th.high != null ? `<tr><td colspan="2">Порог уровня «Высокий»</td><td class="rc-num">${fmt(th.high)}</td></tr>` : '') +
-      (th.medium != null ? `<tr><td colspan="2">Порог уровня «Средний»</td><td class="rc-num">${fmt(th.medium)}</td></tr>` : '') +
+      `<tr><td colspan="4">Итого балл (вероятность)</td><td class="rc-num">${fmt(risk.score)}</td></tr>` +
+      (th.high != null ? `<tr><td colspan="4">Порог уровня «Высокий»</td><td class="rc-num">${fmt(th.high)}</td></tr>` : '') +
+      (th.medium != null ? `<tr><td colspan="4">Порог уровня «Средний»</td><td class="rc-num">${fmt(th.medium)}</td></tr>` : '') +
       '</tfoot></table>';
   } else {
     table = '<p class="rc-formula">Сработавших признаков нет — балл 0, уровень «Низкий».</p>';
   }
-  const weightsText = ['Критический', 'Высокий', 'Средний', 'Инфо'].filter(k => w[k] != null).map(k => `${k.toLowerCase()} — ${w[k]}`).join(', ');
-  const highT = th.high != null ? th.high : 40;
-  const medT = th.medium != null ? th.medium : 10;
+  const highT = th.high != null ? th.high : 45;
+  const medT = th.medium != null ? th.medium : 15;
   box.innerHTML =
     '<details class="risk-calc">' +
     '<summary>Как рассчитан риск</summary>' +
     '<div class="rc-body">' +
-      `<p class="rc-formula">Балл риска — сумма весов сработавших признаков. Веса: ${weightsText}. ` +
-      `Уровень: «Высокий» — от ${fmt(highT)} баллов, «Средний» — от ${fmt(medT)}, ниже — «Низкий». ` +
-      `Сейчас: ${fmt(risk.score)} → «${esc(risk.level)}».</p>` +
+      `<p class="rc-formula">Балл — вероятность хотя бы одной находки: 1 − Π(1 − p). p = уверенность признака × материальность. Уверенность: критический 70%, высокий 40%, средний 15%, инфо 4%. Материальность учитывает число находок и долю операций/оборота; для структурных признаков — поправка на объём выписки. ` +
+      `Уровень: «Высокий» — от ${fmt(highT)}%, «Средний» — от ${fmt(medT)}%, ниже — «Низкий». Сейчас: ${fmt(risk.score)} → «${esc(risk.level)}».</p>` +
       table +
       '<p class="rc-note">Признаки-заготовки (требуют внешних источников) в расчёт не входят. Оценка справочная: признак — основание для проверки, а не факт нарушения.</p>' +
     '</div></details>';

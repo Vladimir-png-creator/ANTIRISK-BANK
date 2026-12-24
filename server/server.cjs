@@ -391,6 +391,13 @@ const server = http.createServer((req, res) => {
     if (req.method !== "GET" && !isSameOrigin(req)) {
       return sendJson(res, 403, { error: "Запрос отклонён: разрешены только локальные запросы этой страницы" });
     }
+    // Ограничение размера тела запроса: /api/pdf — 32 МБ, остальные — 128 МБ.
+    const cl = parseInt(req.headers["content-length"] || "0", 10) || 0;
+    const maxBody = pathname === "/api/pdf" ? 32 * 1024 * 1024 : 128 * 1024 * 1024;
+    if (cl > maxBody) {
+      res.setHeader("Connection", "close");
+      return sendJson(res, 413, { error: "Слишком большой размер запроса" });
+    }
     if (req.method === "GET" && pathname === "/api/formats") {
       return sendJson(res, 200, { formats: listFormats(), pdfRuntime: pdfRuntimeAvailable() });
     }

@@ -20,8 +20,8 @@ const { buildConclusion } = require("./report.cjs");
 // Стандартная оговорка о статусе признака (основание для проверки, а не факт).
 const NOTE = "основание для проверки, а не факт — требует обязательной перепроверки и подтверждения";
 
-function anom(level, risk, text, reason, detail) {
-  return { level, risk, text, reason, detail };
+function anom(level, risk, text, reason, detail, stats) {
+  return { level, risk, text, reason, detail, stats: stats || null };
 }
 
 function analyze(ops, ownAccount, header) {
@@ -79,7 +79,7 @@ function analyze(ops, ownAccount, header) {
     info: [],
     stub: [],
   };
-  const A = (level, risk, text, reason, detail) => anomalies[level].push(anom(level, risk, text, reason, detail));
+  const A = (level, risk, text, reason, detail, stats) => anomalies[level].push(anom(level, risk, text, reason, detail, stats));
 
   // Предупреждения о целостности выписки: контрольные суммы из шапки против
   // разобранных проводок (их возвращают парсеры в warnings[]).
@@ -87,7 +87,8 @@ function analyze(ops, ownAccount, header) {
     for (const w of header.warnings) {
       if (!w) continue;
       anomalies.warning.push(anom("warning", "Средний", "Целостность выписки",
-        "Контрольные обороты, указанные в выписке, не совпадают с суммой разобранных проводок — возможна неполная выписка или ошибка разбора.", String(w)));
+        "Контрольные обороты, указанные в выписке, не совпадают с суммой разобранных проводок — возможна неполная выписка или ошибка разбора.", String(w),
+        { count: 1, opsAffected: ops.length, sumAffected: sumCredit + sumDebit }));
     }
   }
 
@@ -126,7 +127,8 @@ function analyze(ops, ownAccount, header) {
       A(
         "warning", "Высокий", "Транзит (приход→уход 1–3 дня)",
         `Сопоставимые поступления и списания одних контрагентов за 1–3 дня могут означать прогон средств. ${NOTE}.`,
-        `${transit.length} сопоставлений на ${fmtMoney(sum)} ₽`
+        `${transit.length} сопоставлений на ${fmtMoney(sum)} ₽`,
+        { count: transit.length, opsAffected: transit.length * 2, sumAffected: sum }
       );
     }
   }
@@ -144,10 +146,13 @@ function analyze(ops, ownAccount, header) {
     if (clusters.length > 0) {
       const first = clusters[0];
       const sum = RUBS(first.ops.reduce((a, o) => a + o.amount, 0));
+      const clusterOps = clusters.reduce((a, c) => a + c.ops.length, 0);
+      const clusterSum = RUBS(clusters.reduce((a, c) => a + c.ops.reduce((x, o) => x + o.amount, 0), 0));
       A(
         "critical", "Критический", "Дробление под порог 115-ФЗ",
         `Несколько платежей по 400–599 тыс ₽ одному получателю за короткий срок прижаты к порогу контроля 600 тыс ₽. ${NOTE}.`,
-        `выявлено у ${clusters.length} контрагентов; напр. «${first.name}» сумма ${fmtMoney(sum)} ₽`
+        `выявлено у ${clusters.length} контрагентов; напр. «${first.name}» сумма ${fmtMoney(sum)} ₽`,
+        { count: clusters.length, opsAffected: clusterOps, sumAffected: clusterSum }
       );
     }
   }
@@ -165,13 +170,15 @@ function analyze(ops, ownAccount, header) {
         A(
           "warning", "Высокий", "Займы без возврата",
           `Выдача займов физическим лицам/молодым организациям без видимых обратных поступлений. ${NOTE}.`,
-          `займы на ${fmtMoney(sum)} ₽ (${loans.length} оп.), обратных возвратов: ${returns.length}`
+          `займы на ${fmtMoney(sum)} ₽ (${loans.length} оп.), обратных возвратов: ${returns.length}`,
+          { count: loans.length, opsAffected: loans.length, sumAffected: sum }
         );
       } else {
         A(
           "info", "Средний", "Займовые операции",
           `Обороты по займам присутствуют; проверяется полнота возвратов. ${NOTE}.`,
-          `${loans.length} оп. на ${fmtMoney(sum)} ₽`
+          `${loans.length} оп. на ${fmtMoney(sum)} ₽`,
+          { count: loans.length, opsAffected: loans.length, sumAffected: sum }
         );
       }
     }
@@ -186,7 +193,8 @@ function analyze(ops, ownAccount, header) {
       A(
         "info", "Средний", "Круглые суммы",
         `Платежи ровными суммами («за консультационные услуги» и т.п.) — повод запросить первичные документы. ${NOTE}.`,
-        `${roundOps.length} оп. на ${fmtMoney(roundSum)} ₽ (${share.toFixed(1)}% оборота)`
+        `${roundOps.length} оп. на ${fmtMoney(roundSum)} ₽ (${share.toFixed(1)}% оборота)`,
+        { count: roundOps.length, opsAffected: roundOps.length, sumAffected: roundSum }
       );
     }
   }
@@ -199,11 +207,12 @@ function analyze(ops, ownAccount, header) {
       if (v.ops < 3) continue;
       const avg = v.sum / v.ops;
       const big = v.list.find((o) => o.amount > avg * 5 && o.amount > 100000);
-      if (big && v.list.length >= 3) unusual.push(`${v.name}: 1 платеж ${fmtMoney(big.amount)} ₽ при средней ~${fmtMoney(avg)} ₽`);
+      if (big && v.list.length >= 3) unusual.push({ text: `${v.name}: 1 платеж ${fmtMoney(big.amount)} ₽ при средней ~${fmtMoney(avg)} ₽`, amount: big.amount });
     }
     for (const u of unusual.slice(0, 5)) {
       A("info", "Средний", "Нетипичная сумма у контрагента",
-        `Резко отличающаяся сумма по одному контрагенту может указывать на разовую схему. ${NOTE}.`, u);
+        `Резко отличающаяся сумма по одному контрагенту может указывать на разовую схему. ${NOTE}.`, u.text,
+        { count: 1, opsAffected: 1, sumAffected: u.amount });
     }
   }
 
@@ -224,7 +233,8 @@ function analyze(ops, ownAccount, header) {
       const s = RUBS(thirdParty.reduce((a, o) => a + o.amount, 0));
       A("critical", "Критический", "Платежи за третьих лиц",
         `Деньги должника гасят обязательства других лиц — возможен вывод или кредитование аффилированных структур. ${NOTE}.`,
-        `${thirdParty.length} оп. на ${fmtMoney(s)} ₽`);
+        `${thirdParty.length} оп. на ${fmtMoney(s)} ₽`,
+        { count: thirdParty.length, opsAffected: thirdParty.length, sumAffected: s });
     }
   }
 
@@ -242,13 +252,15 @@ function analyze(ops, ownAccount, header) {
       if (!innByCtr[k] && o.counterpartyInn) innByCtr[k] = o.counterpartyInn;
     }
     for (const k of Object.keys(countByCtr)) {
-      if (countByCtr[k] === 1 && sumByCtr[k] > 100000) oneOff.push({ name: k.split("|")[0], inn: innByCtr[k] || null });
+      if (countByCtr[k] === 1 && sumByCtr[k] > 100000) oneOff.push({ name: k.split("|")[0], inn: innByCtr[k] || null, sum: sumByCtr[k] });
     }
     if (oneOff.length > 0) {
       const detail = oneOff.slice(0, 3).map((r) => (r.inn ? `${r.name}, ИНН ${r.inn}` : r.name)).join("; ");
+      const oneOffSum = RUBS(oneOff.reduce((a, r) => a + (r.sum || 0), 0));
       A("info", "Средний", "Разовые контрагенты с крупной суммой",
         `Единовременный крупный платёж контрагенту без истории отношений. ${NOTE}.`,
-        `${oneOff.length} (${detail}${oneOff.length > 3 ? `, …` : ""})`);
+        `${oneOff.length} (${detail}${oneOff.length > 3 ? `, …` : ""})`,
+        { count: oneOff.length, opsAffected: oneOff.length, sumAffected: oneOffSum });
     }
   }
 
@@ -257,7 +269,8 @@ function analyze(ops, ownAccount, header) {
     const weekend = ops.filter((o) => isWeekend(o.date));
     if (weekend.length > 0) {
       A("info", "Инфо", "Операции в выходные",
-        `Проведение операций в нерабочие дни может быть признаком нестандартных расчётов. ${NOTE}.`, `${weekend.length} оп.`);
+        `Проведение операций в нерабочие дни может быть признаком нестандартных расчётов. ${NOTE}.`, `${weekend.length} оп.`,
+        { count: weekend.length, opsAffected: weekend.length, sumAffected: RUBS(weekend.reduce((a, o) => a + o.amount, 0)) });
     }
   }
 
@@ -295,7 +308,8 @@ function analyze(ops, ownAccount, header) {
       const s = RUBS(assetOps.reduce((a, o) => a + o.amount, 0));
       A("info", "Средний", "Следы имущества (активы)",
         `Платежи, связанные с регистрацией или налогами на имущество/транспорт, указывают на возможное наличие активов — требуют отдельной проверки. ${NOTE}.`,
-        `${assetOps.length} оп. на ${fmtMoney(s)} ₽`);
+        `${assetOps.length} оп. на ${fmtMoney(s)} ₽`,
+        { count: assetOps.length, opsAffected: assetOps.length, sumAffected: s });
     }
   }
 
@@ -327,7 +341,8 @@ function analyze(ops, ownAccount, header) {
     if (dups > 0) {
       A("info", "Инфо", "Дубли операций в выписке",
         `Повторяющиеся проводки могут искажать итоговые обороты. ${NOTE}.`,
-        `найдено ${dups} подозрительных дублей`);
+        `найдено ${dups} подозрительных дублей`,
+        { count: dups, opsAffected: Math.min(ops.length, dups * 2), sumAffected: 0 });
     }
   }
 
@@ -354,18 +369,53 @@ function analyze(ops, ownAccount, header) {
   anomalies.stub.push(...stub);
 
   // -------------------- Оценка уровня риска --------------------
-  // Веса по градации: критический +50, высокий +20, средний +8, инфо +3.
-  // Сумма весов компьютерных признаков → балл → уровень риск-плашки.
-  const RISK_WEIGHT = { 'Критический': 50, 'Высокий': 20, 'Средний': 8, 'Инфо': 3 };
-  const RISK_THRESHOLDS = { high: 40, medium: 10 };
+  // Вероятностная модель: каждый признак даёт вероятность p = уверенность × материальность,
+  // итог — вероятность хотя бы одной находки: 1 − Π(1 − p). Учитывает число находок,
+  // долю операций/оборота и объём выписки (поправка на доказательность для структурных).
+  const RISK_CONF = { 'Критический': 0.70, 'Высокий': 0.40, 'Средний': 0.15, 'Инфо': 0.04 };
+  const RISK_K0 = 1.5;          // насыщение по числу находок: k=1 → 49%, k=10 → 99%
+  const RISK_COV_FULL = 0.05;   // 5% операций или оборота — полная материальность
+  const RISK_PF_OPS = 60;       // структурным признакам верим с 60 операций
+  const RISK_PF_DAYS = 90;      // или с 90 дней периода
+  const RISK_THRESHOLDS = { high: 45, medium: 15 }; // пороги в процентах (score = prob × 100)
+  const STRUCTURAL_SIGNS = new Set([
+    'Околонулевой чистый поток', 'Концентрация потока', 'Высокая доля наличных', 'Несоответствие назначения профилю',
+  ]);
   const allComputer = [
     ...(anomalies.critical || []),
     ...(anomalies.warning || []),
     ...(anomalies.info || []),
   ];
-  const riskScore = Math.round(allComputer.reduce((s, x) => s + (RISK_WEIGHT[x.risk] || 0), 0));
+  const totalOpsForRisk = ops.length || 1;
+  const totalTurnForRisk = (sumCredit + sumDebit) || 1;
+  const periodDays = periodDaysOf(ops);
+  let surv = 1;
+  const riskParts = [];
+  for (const x of allComputer) {
+    const conf = RISK_CONF[x.risk] || 0;
+    const st = x.stats || { count: 1, opsAffected: 0, sumAffected: 0 };
+    let mat;
+    if (STRUCTURAL_SIGNS.has(x.text)) {
+      mat = Math.min(1, Math.max(totalOpsForRisk / RISK_PF_OPS, periodDays / RISK_PF_DAYS));
+    } else {
+      const k = Math.max(1, st.count || 1);
+      const share = Math.max((st.opsAffected || 0) / totalOpsForRisk, (st.sumAffected || 0) / totalTurnForRisk);
+      const cov = Math.min(1, share / RISK_COV_FULL);
+      mat = (1 - Math.exp(-k / RISK_K0)) * cov;
+    }
+    const p = conf * mat;
+    surv *= (1 - p);
+    riskParts.push({
+      risk: x.risk, text: x.text, conf: Math.round(conf * 100), count: st.count || 1,
+      opsAffected: st.opsAffected || 0, sumAffected: st.sumAffected || 0,
+      materiality: Math.round(mat * 1000) / 1000, p: Math.round(p * 1000) / 10, weight: Math.round(p * 100),
+    });
+  }
+  riskParts.sort((a, b) => b.weight - a.weight);
+  const riskProb = 1 - surv;
+  const riskScore = Math.round(riskProb * 100);
   const riskLevel = riskScore >= RISK_THRESHOLDS.high ? 'Высокий' : riskScore >= RISK_THRESHOLDS.medium ? 'Средний' : 'Низкий';
-  const riskFactors = allComputer.map((x) => ({ risk: x.risk, text: x.text, weight: RISK_WEIGHT[x.risk] || 0 }));
+  const riskFactors = riskParts;
   const riskCounts = {
     critical: anomalies.critical.length,
     high: anomalies.warning.length,
@@ -376,7 +426,7 @@ function analyze(ops, ownAccount, header) {
   return {
     kpi,
     anomalies,
-    risk: { level: riskLevel, score: riskScore, counts: riskCounts, weights: RISK_WEIGHT, thresholds: RISK_THRESHOLDS, factors: riskFactors },
+    risk: { level: riskLevel, score: riskScore, probability: riskProb, counts: riskCounts, confidence: RISK_CONF, thresholds: RISK_THRESHOLDS, factors: riskFactors, parts: riskParts },
     topCredit,
     topDebit,
     structure: {
@@ -406,6 +456,20 @@ function hasCounterparty(o) {
   const name = o.counterparty == null ? "" : String(o.counterparty).trim();
   const inn = o.counterpartyInn == null ? "" : String(o.counterpartyInn).trim();
   return Boolean(name || inn);
+}
+
+// Длительность периода выписки в днях (по датам операций DD.MM.YYYY).
+function periodDaysOf(ops) {
+  let min = null, max = null;
+  for (const o of ops) {
+    const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(o.date || "");
+    if (!m) continue;
+    const t = new Date(+m[3], +m[2] - 1, +m[1]).getTime();
+    if (min === null || t < min) min = t;
+    if (max === null || t > max) max = t;
+  }
+  if (min === null) return 0;
+  return Math.max(1, Math.round((max - min) / 86400000) + 1);
 }
 
 function daysDiff(d1, d2) {
