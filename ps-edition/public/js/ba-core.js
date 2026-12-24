@@ -167,19 +167,29 @@ const FORMATS = {
 };
 
 function detect(text, fileName) {
-  const lower = text.slice(0, 4000);
+  // Кавычки-ёлочки/лапки приводим к обычным: сигнатуры с "..." тогда срабатывают
+  // и для «...», и для "...".
+  const lower = String(text || "").slice(0, 4000).replace(/[«»“”„]/g, '"');
   const ext = (fileName || "").toLowerCase();
   const isPdf = ext.endsWith(".pdf");
   const isTxt = ext.endsWith(".txt") || ext.endsWith(".csv") || !isPdf;
 
+  // Выбираем формат по числу совпавших сигналов (а не по порядку в списке);
+  // при равенстве — по доле совпавших (confidence).
+  let best = null;
   for (const key of Object.keys(FORMATS)) {
     const f = FORMATS[key];
     if (f.kind === "pdf" && !isPdf) continue;
     if (f.kind === "txt" && !isTxt) continue;
-    const matched = f.signals.filter((re) => re.test(lower));
-    if (matched.length > 0) {
-      return { format: f.id, formatName: f.name, bank: f.bank, kind: f.kind, confidence: matched.length / f.signals.length };
+    const matched = f.signals.filter((re) => re.test(lower)).length;
+    if (matched === 0) continue;
+    const confidence = matched / f.signals.length;
+    if (!best || matched > best.matched || (matched === best.matched && confidence > best.confidence)) {
+      best = { format: f.id, formatName: f.name, bank: f.bank, kind: f.kind, confidence, matched };
     }
+  }
+  if (best) {
+    return { format: best.format, formatName: best.formatName, bank: best.bank, kind: best.kind, confidence: best.confidence };
   }
   return { format: null, formatName: null, bank: null, kind: isPdf ? "pdf" : "txt", confidence: 0 };
 }
@@ -2322,6 +2332,7 @@ function analyze(ops, ownAccount, header) {
     // Группируем списания по контрагенту (название+ИНН).
     const outByCtr = {};
     for (const o of debit) {
+      if (!hasCounterparty(o)) continue;
       const k = key(o);
       (outByCtr[k] = outByCtr[k] || []).push(o);
     }
@@ -2329,6 +2340,7 @@ function analyze(ops, ownAccount, header) {
     // в течение 0–3 дней, сумма 70–110% от поступления.
     const transit = [];
     for (const c of credit) {
+      if (!hasCounterparty(c)) continue;
       const k = key(c);
       const outs = outByCtr[k] || [];
       if (!outs.length) continue;
@@ -2355,7 +2367,7 @@ function analyze(ops, ownAccount, header) {
 
   // 2. Дробление под порог контроля (400–599 тыс, прижатые к 600 тыс / 115-ФЗ).
   {
-    const near = debit.filter((o) => o.amount >= 400000 && o.amount < 600000);
+    const near = debit.filter((o) => hasCounterparty(o) && o.amount >= 400000 && o.amount < 600000);
     // Группируем по контрагенту+дню
     const g = {};
     for (const o of near) {
@@ -2382,8 +2394,8 @@ function analyze(ops, ownAccount, header) {
       // Есть ли возвраты займов (поступления с маркером возврата) тем же контрагентам.
       const loanCtrKeys = new Set(loans.map((o) => key(o)));
       const returns = credit.filter((o) => /возврат займа|возврат.*займ|погашен.*займ|возврат.*кредит/i.test(o.purpose || "") && loanCtrKeys.has(key(o)));
+      const sum = RUBS(loans.reduce((a, o) => a + o.amount, 0));
       if (returns.length === 0 || returns.length < loans.length) {
-        const sum = RUBS(loans.reduce((a, o) => a + o.amount, 0));
         A(
           "warning", "Высокий", "Займы без возврата",
           `Выдача займов физическим лицам/молодым организациям без видимых обратных поступлений. ${NOTE}.`,
@@ -2441,7 +2453,7 @@ function analyze(ops, ownAccount, header) {
 
   // 7. Платежи за третьих лиц.
   {
-    const thirdParty = ops.filter((o) => /за третьих лиц|за 3-х лиц|по письму|по поручению|за третье лицо/i.test(o.purpose || ""));
+    const thirdParty = ops.filter((o) => /за третьих лиц|за 3-х лиц|за третье лицо/i.test(o.purpose || ""));
     if (thirdParty.length > 0) {
       const s = RUBS(thirdParty.reduce((a, o) => a + o.amount, 0));
       A("critical", "Критический", "Платежи за третьих лиц",
@@ -2619,6 +2631,15 @@ function analyze(ops, ownAccount, header) {
 
 function key(o) {
   return `${o.counterparty}|${o.counterpartyInn || ""}`;
+}
+
+// Операции без контрагента (переводы между своими счетами, конвертация и т.п.)
+// нельзя сравнивать между собой как одного «субъекта»: их ключ совпадает («|»).
+function hasCounterparty(o) {
+  if (!o) return false;
+  const name = o.counterparty == null ? "" : String(o.counterparty).trim();
+  const inn = o.counterpartyInn == null ? "" : String(o.counterpartyInn).trim();
+  return Boolean(name || inn);
 }
 
 function daysDiff(d1, d2) {

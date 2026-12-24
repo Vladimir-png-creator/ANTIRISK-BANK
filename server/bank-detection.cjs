@@ -139,19 +139,29 @@ const FORMATS = {
 };
 
 function detect(text, fileName) {
-  const lower = text.slice(0, 4000);
+  // Кавычки-ёлочки/лапки приводим к обычным: сигнатуры с "..." тогда срабатывают
+  // и для «...», и для "...".
+  const lower = String(text || "").slice(0, 4000).replace(/[«»“”„]/g, '"');
   const ext = (fileName || "").toLowerCase();
   const isPdf = ext.endsWith(".pdf");
   const isTxt = ext.endsWith(".txt") || ext.endsWith(".csv") || !isPdf;
 
+  // Выбираем формат по числу совпавших сигналов (а не по порядку в списке);
+  // при равенстве — по доле совпавших (confidence).
+  let best = null;
   for (const key of Object.keys(FORMATS)) {
     const f = FORMATS[key];
     if (f.kind === "pdf" && !isPdf) continue;
     if (f.kind === "txt" && !isTxt) continue;
-    const matched = f.signals.filter((re) => re.test(lower));
-    if (matched.length > 0) {
-      return { format: f.id, formatName: f.name, bank: f.bank, kind: f.kind, confidence: matched.length / f.signals.length };
+    const matched = f.signals.filter((re) => re.test(lower)).length;
+    if (matched === 0) continue;
+    const confidence = matched / f.signals.length;
+    if (!best || matched > best.matched || (matched === best.matched && confidence > best.confidence)) {
+      best = { format: f.id, formatName: f.name, bank: f.bank, kind: f.kind, confidence, matched };
     }
+  }
+  if (best) {
+    return { format: best.format, formatName: best.formatName, bank: best.bank, kind: best.kind, confidence: best.confidence };
   }
   return { format: null, formatName: null, bank: null, kind: isPdf ? "pdf" : "txt", confidence: 0 };
 }
