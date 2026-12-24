@@ -395,10 +395,13 @@ function analyze(ops, ownAccount, header) {
   const RISK_COV_FULL = 0.05;   // 5% операций или оборота — полная материальность
   const RISK_PF_OPS = 60;       // структурным признакам верим с 60 операций
   const RISK_PF_DAYS = 90;      // или с 90 дней периода
-  const RISK_THRESHOLDS = { high: 45, medium: 15 }; // пороги в процентах (score = prob × 100)
+  const RISK_THRESHOLDS = { high: 55, medium: 15 }; // пороги в процентах (score = prob × 100), откалиброваны на реальных выписках
   const STRUCTURAL_SIGNS = new Set([
     'Околонулевой чистый поток', 'Концентрация потока', 'Высокая доля наличных', 'Несоответствие назначения профилю',
   ]);
+  // Структурные признаки (форма всей выписки) на реальных данных срабатывают часто:
+  // понижаем их уверенность вдвое, иначе 2 обычных структурных признака дают «Высокий».
+  const STRUCT_CONF_FACTOR = 0.5;
   const allComputer = [
     ...(anomalies.critical || []),
     ...(anomalies.warning || []),
@@ -410,7 +413,8 @@ function analyze(ops, ownAccount, header) {
   let surv = 1;
   const riskParts = [];
   for (const x of allComputer) {
-    const conf = RISK_CONF[x.risk] || 0;
+    let conf = RISK_CONF[x.risk] || 0;
+    if (STRUCTURAL_SIGNS.has(x.text)) conf *= STRUCT_CONF_FACTOR;
     const st = x.stats || { count: 1, opsAffected: 0, sumAffected: 0 };
     let mat;
     if (STRUCTURAL_SIGNS.has(x.text)) {
