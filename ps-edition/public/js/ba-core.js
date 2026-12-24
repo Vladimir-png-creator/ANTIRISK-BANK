@@ -2467,13 +2467,31 @@ function analyze(ops, ownAccount, header) {
   // 2. Дробление под порог контроля (400–599 тыс, прижатые к 600 тыс / 115-ФЗ).
   {
     const near = debit.filter((o) => hasCounterparty(o) && o.amount >= 400000 && o.amount < 600000);
-    // Группируем по контрагенту+дню
-    const g = {};
+    // Группируем по контрагенту; внутри — по дням (сколько платежей в день).
+    const byCtr = {};
     for (const o of near) {
-      const k = `${o.date}|${key(o)}`;
-      (g[k] = g[k] || { ops: [], name: o.counterparty, inn: o.counterpartyInn }).ops.push(o);
+      const k = key(o);
+      if (!byCtr[k]) byCtr[k] = { name: o.counterparty, inn: o.counterpartyInn, ops: [], days: {} };
+      byCtr[k].ops.push(o);
+      byCtr[k].days[o.date] = (byCtr[k].days[o.date] || 0) + 1;
     }
-    const clusters = Object.values(g).filter((v) => v.ops.length >= 2);
+    // «Дробление» — не просто 2 платежа в один день (это бывает в обычных закупках),
+    // а повторяющаяся серия прижатых к порогу сумм одному получателю, заметная в обороте:
+    //   - ≥ 3 платежей в один день, либо
+    //   - ≥ 2 дней с повторами (≥ 2 платежей в день), либо
+    //   - 2 платежа в один день, и их сумма ≥ 25% списаний (или ≥ 5% оборота).
+    const clusters = [];
+    for (const k of Object.keys(byCtr)) {
+      const v = byCtr[k];
+      const dayCounts = Object.values(v.days);
+      const maxPerDay = Math.max.apply(null, dayCounts);
+      const repeatDays = dayCounts.filter((n) => n >= 2).length;
+      const sumAll = RUBS(v.ops.reduce((a, o) => a + o.amount, 0));
+      const shareDebit = sumDebit ? sumAll / sumDebit : 0;
+      const shareTurn = kpi.turnover ? sumAll / kpi.turnover : 0;
+      const strong = maxPerDay >= 3 || repeatDays >= 2 || (maxPerDay >= 2 && (shareDebit >= 0.25 || shareTurn >= 0.05));
+      if (strong) clusters.push(v);
+    }
     if (clusters.length > 0) {
       const first = clusters[0];
       const sum = RUBS(first.ops.reduce((a, o) => a + o.amount, 0));
