@@ -257,6 +257,7 @@ async function handleAnalyze(req, res) {
   let ops = [];
   let header = {};
   let parseError = null;
+  let warnings = [];
 
   if (det.format) {
     const parser = parsers.getParser(det.format);
@@ -264,6 +265,7 @@ async function handleAnalyze(req, res) {
       const r = parser.parse(textPages, meta);
       ops = r.ops;
       header = r.header || {};
+      warnings = Array.isArray(r.warnings) ? r.warnings : [];
     } else if (det.kind === "txt") {
       const r = parsers.parseTxtPlaceholder(rawText);
       return sendJson(res, 200, { error: r.error, format: det, ops: [], header: {}, analysis: null });
@@ -285,6 +287,8 @@ async function handleAnalyze(req, res) {
   // Период выписки: из имени файла, если парсер его не заполнил.
   if (!header.period) header.period = extractPeriodFromName(file.name);
 
+  if (warnings.length) header.warnings = warnings;
+
   let analysis = null;
   if (ops.length) {
     analysis = analyze(ops, header.account, header);
@@ -295,6 +299,7 @@ async function handleAnalyze(req, res) {
     format: det,
     parseError,
     parseWarn,
+    warnings,
     header,
     summary: {
       ops: ops.length,
@@ -366,10 +371,26 @@ function handlePdfExport(req, res) {
   req.on("error", () => { try { sendJson(res, 400, { error: "Ошибка передачи" }); } catch (_) {} });
 }
 
+// Защита от запросов с чужих страниц (CSRF / DNS rebinding): POST принимаем
+// только со своего origin — 127.0.0.1:PORT или localhost:PORT.
+function isSameOrigin(req) {
+  const allowed = ["127.0.0.1:" + PORT, "localhost:" + PORT];
+  const h = String(req.headers.host || "").toLowerCase();
+  if (h && !allowed.includes(h)) return false;
+  const o = String(req.headers.origin || "").toLowerCase();
+  if (o && !allowed.some((x) => o === "http://" + x)) return false;
+  const fs = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+  if (fs && fs !== "same-origin" && fs !== "none") return false;
+  return true;
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://" + HOST);
   const pathname = url.pathname;
   try {
+    if (req.method !== "GET" && !isSameOrigin(req)) {
+      return sendJson(res, 403, { error: "Запрос отклонён: разрешены только локальные запросы этой страницы" });
+    }
     if (req.method === "GET" && pathname === "/api/formats") {
       return sendJson(res, 200, { formats: listFormats(), pdfRuntime: pdfRuntimeAvailable() });
     }

@@ -35,14 +35,14 @@ function ownerNameFromLines(lines) {
   let m = /Владелец\s+счета\s*:?\s*([^\n]+)/i.exec(H);
   if (m) return clean(m[1].replace(/Входящий остаток.*$/i, ""));
 
-// Райффайзен: «Клиент / Client: <имя> ИНН / INN, КИО/KIO: …»
+  // Райффайзен: «Клиент / Client: <имя> ИНН / INN, КИО/KIO: …»
   m = /Клиент\s*\/\s*Client\s*:\s*([^\n]*?)\s+ИНН/i.exec(H);
   if (m) return clean(m[1]);
-    if (m) return clean(m[1]);
 
   // Точка / общий случай: «Клиент Индивидуальный предприниматель …»
   m = /^[\s\n]*Клиент\s+(Индивидуальный|ИП|Общество|ООО|АО|ЗАО|НКО|КФХ|ИНН|Самозанят|ЮЛ|ИП)[^\n]*/im.exec(H);
-  if (m) return clean(m[0].replace(/^Клиент\s+/, "").replace(/ИНН.*$/i, ""));
+  // m[0] может начинаться с переводов строки/пробелов — снимаем их вместе с «Клиент».
+  if (m) return clean(m[0].replace(/^\s*Клиент\s+/i, "").replace(/ИНН.*$/i, ""));
 
   // Нац.стандарт / Альфа и пр.: «ООО "Деметра", ИНН 3661071655»
   m = /\n([А-ЯЁA-Z«"“][^,\n]*?),\s*ИНН\s*(?:\d{10}|\d{12})/i.exec(H);
@@ -61,6 +61,18 @@ function miniNameRe(name) {
     .slice(0, 2);
   if (!words.length) return null;
   return new RegExp(words.map(escRe).join("\\s+"), "i");
+}
+
+// «КИО/KIO: 123…» — не ИНН: вырезаем такие фрагменты из строки перед поиском ИНН,
+// иначе шаблон после метки ИНН перескакивает через «, КИО/KIO:» к чужому номеру.
+function stripKio(line) {
+  let s = String(line || "");
+  for (let i = 0; i < 3; i++) {
+    const n = s.replace(/\s*,?\s*КИО(?:\s*\/\s*KIO)?\s*:?\s*\d{10,12}/gi, "");
+    if (n === s) break;
+    s = n;
+  }
+  return s;
 }
 
 // Извлекает ИНН владельца из шапки (только контекст владельца).
@@ -87,7 +99,7 @@ function ownerInnFromHeader(lines, name) {
   }
 
   for (const i of ownerIdx.sort((a, b) => a - b)) {
-    const l = lines[i] || "";
+    const l = stripKio(lines[i] || "");
     // ИНН прямо в строке владельца
     const m = new RegExp(`(?:ИНН\\s*[^\\d]{0,44}|\\/INN[^\\d]{0,44})(${INN_10_12})`, "i").exec(l);
     if (m) return m[1];
@@ -110,7 +122,7 @@ function ownerInnFromBody(fullText, ownAccount, name) {
   if (ownAccount && ownAccount.length >= 20) {
     for (const l of lines) {
       if (l.includes(ownAccount)) {
-        const m = new RegExp(`\\b(${INN_10_12})\\b`).exec(l.replace(ownAccount, ""));
+        const m = new RegExp(`\\b(${INN_10_12})\\b`).exec(stripKio(l).replace(ownAccount, ""));
         if (m) return m[1];
       }
     }
@@ -123,7 +135,7 @@ function ownerInnFromBody(fullText, ownAccount, name) {
       const near = [lines[i] || "", lines[i - 1] || "", lines[i + 1] || ""];
       if (!near.some((x) => nameRe.test(x))) continue;
       for (const x of near) {
-        const m = new RegExp(`\\b(${INN_10_12})\\b`).exec(x);
+        const m = new RegExp(`\\b(${INN_10_12})\\b`).exec(stripKio(x));
         if (m) return m[1];
       }
     }

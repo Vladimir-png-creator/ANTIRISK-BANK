@@ -243,14 +243,14 @@ function ownerNameFromLines(lines) {
   let m = /Владелец\s+счета\s*:?\s*([^\n]+)/i.exec(H);
   if (m) return clean(m[1].replace(/Входящий остаток.*$/i, ""));
 
-// Райффайзен: «Клиент / Client: <имя> ИНН / INN, КИО/KIO: …»
+  // Райффайзен: «Клиент / Client: <имя> ИНН / INN, КИО/KIO: …»
   m = /Клиент\s*\/\s*Client\s*:\s*([^\n]*?)\s+ИНН/i.exec(H);
   if (m) return clean(m[1]);
-    if (m) return clean(m[1]);
 
   // Точка / общий случай: «Клиент Индивидуальный предприниматель …»
   m = /^[\s\n]*Клиент\s+(Индивидуальный|ИП|Общество|ООО|АО|ЗАО|НКО|КФХ|ИНН|Самозанят|ЮЛ|ИП)[^\n]*/im.exec(H);
-  if (m) return clean(m[0].replace(/^Клиент\s+/, "").replace(/ИНН.*$/i, ""));
+  // m[0] может начинаться с переводов строки/пробелов — снимаем их вместе с «Клиент».
+  if (m) return clean(m[0].replace(/^\s*Клиент\s+/i, "").replace(/ИНН.*$/i, ""));
 
   // Нац.стандарт / Альфа и пр.: «ООО "Деметра", ИНН 3661071655»
   m = /\n([А-ЯЁA-Z«"“][^,\n]*?),\s*ИНН\s*(?:\d{10}|\d{12})/i.exec(H);
@@ -269,6 +269,18 @@ function miniNameRe(name) {
     .slice(0, 2);
   if (!words.length) return null;
   return new RegExp(words.map(escRe).join("\\s+"), "i");
+}
+
+// «КИО/KIO: 123…» — не ИНН: вырезаем такие фрагменты из строки перед поиском ИНН,
+// иначе шаблон после метки ИНН перескакивает через «, КИО/KIO:» к чужому номеру.
+function stripKio(line) {
+  let s = String(line || "");
+  for (let i = 0; i < 3; i++) {
+    const n = s.replace(/\s*,?\s*КИО(?:\s*\/\s*KIO)?\s*:?\s*\d{10,12}/gi, "");
+    if (n === s) break;
+    s = n;
+  }
+  return s;
 }
 
 // Извлекает ИНН владельца из шапки (только контекст владельца).
@@ -295,7 +307,7 @@ function ownerInnFromHeader(lines, name) {
   }
 
   for (const i of ownerIdx.sort((a, b) => a - b)) {
-    const l = lines[i] || "";
+    const l = stripKio(lines[i] || "");
     // ИНН прямо в строке владельца
     const m = new RegExp(`(?:ИНН\\s*[^\\d]{0,44}|\\/INN[^\\d]{0,44})(${INN_10_12})`, "i").exec(l);
     if (m) return m[1];
@@ -318,7 +330,7 @@ function ownerInnFromBody(fullText, ownAccount, name) {
   if (ownAccount && ownAccount.length >= 20) {
     for (const l of lines) {
       if (l.includes(ownAccount)) {
-        const m = new RegExp(`\\b(${INN_10_12})\\b`).exec(l.replace(ownAccount, ""));
+        const m = new RegExp(`\\b(${INN_10_12})\\b`).exec(stripKio(l).replace(ownAccount, ""));
         if (m) return m[1];
       }
     }
@@ -331,7 +343,7 @@ function ownerInnFromBody(fullText, ownAccount, name) {
       const near = [lines[i] || "", lines[i - 1] || "", lines[i + 1] || ""];
       if (!near.some((x) => nameRe.test(x))) continue;
       for (const x of near) {
-        const m = new RegExp(`\\b(${INN_10_12})\\b`).exec(x);
+        const m = new RegExp(`\\b(${INN_10_12})\\b`).exec(stripKio(x));
         if (m) return m[1];
       }
     }
@@ -475,9 +487,10 @@ function parse(textPages, meta) {
   const sums = parseHeaderSums(textPages.join("\n"));
   const cap = sums ? Math.max(sums.debit || 0, sums.credit || 0) * 1.5 : Infinity;
   const cleanOps = ops.filter((o) => o.amount <= cap);
-  if (sums && cleanOps.length) resolveDirections(cleanOps, sums);
+  let warnings = [];
+  if (sums && cleanOps.length) { resolveDirections(cleanOps, sums); warnings = controlSumWarnings(cleanOps, sums); }
 
-  return { ops: cleanOps, header, ownAccount };
+  return { ops: cleanOps, header, ownAccount, warnings };
 }
 
 function detectOwnAccount(firstPage) {
@@ -594,6 +607,19 @@ function sumOf(ops, dir) { return ops.filter((o) => o.direction === dir).reduce(
 function parseAmt(s) { const n = s.replace(/[ \u00A0]/g, "").replace(",", "."); return /^\d+(\.\d{1,2})?$/.test(n) ? RUBS(parseFloat(n)) : null; }
 function flatten(textPages) { const out = []; for (const p of textPages) { for (let raw of String(p || "").split("\n")) { const line = raw.replace(/\r/g, "").trim(); if (!line) continue; out.push(line.replace(/[ \u00A0]+/g, " ")); } } return out; }
 function clean(s) { return String(s || "").replace(/\s+/g, " ").trim(); }
+
+// Контрольные суммы выписки против разобранных проводок: если не сходятся,
+// парсер не «подгоняет» молча — возвращает предупреждение для отчёта.
+function controlSumWarnings(ops, sums) {
+  if (!sums) return [];
+  const sum = (dir) => ops.filter((o) => o.direction === dir).reduce((s, o) => s + o.amount, 0);
+  const fmt = (n) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(n);
+  const out = [];
+  if (sums.credit != null && Math.abs(sum("credit") - sums.credit) >= 0.5) out.push(`поступления: по выписке ${fmt(sums.credit)} ₽, разобрано ${fmt(sum("credit"))} ₽ (расхождение ${fmt(sum("credit") - sums.credit)} ₽)`);
+  if (sums.debit != null && Math.abs(sum("debit") - sums.debit) >= 0.5) out.push(`списания: по выписке ${fmt(sums.debit)} ₽, разобрано ${fmt(sum("debit"))} ₽ (расхождение ${fmt(sum("debit") - sums.debit)} ₽)`);
+  if (!out.length) return [];
+  return ["Контрольные суммы выписки не совпадают с разобранными проводками: " + out.join("; ") + ". Возможна неполная выписка — проверьте исходный файл."];
+}
 
 module.exports = { parse, formatId: "alfa" };
 };
@@ -984,9 +1010,10 @@ function parse(textPages, meta) {
 
   // Сопоставить с контрольными суммами поступлений/расходов из шапки.
   const sums = parseHeaderSums(textPages[0] || "");
-  if (sums && ops.length) resolveDirections(ops, sums);
+  let warnings = [];
+  if (sums && ops.length) { resolveDirections(ops, sums); warnings = controlSumWarnings(ops, sums); }
 
-  return { ops, header, ownAccount };
+  return { ops, header, ownAccount, warnings };
 }
 
 function finishOp(cur) {
@@ -1087,6 +1114,17 @@ function clean(s) {
   return String(s || "").replace(/\s+/g, " ").trim();
 }
 
+function controlSumWarnings(ops, sums) {
+  if (!sums) return [];
+  const sum = (dir) => ops.filter((o) => o.direction === dir).reduce((s, o) => s + o.amount, 0);
+  const fmt = (n) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(n);
+  const out = [];
+  if (sums.credit != null && Math.abs(sum("credit") - sums.credit) >= 0.5) out.push(`поступления: по выписке ${fmt(sums.credit)} ₽, разобрано ${fmt(sum("credit"))} ₽ (расхождение ${fmt(sum("credit") - sums.credit)} ₽)`);
+  if (sums.debit != null && Math.abs(sum("debit") - sums.debit) >= 0.5) out.push(`списания: по выписке ${fmt(sums.debit)} ₽, разобрано ${fmt(sum("debit"))} ₽ (расхождение ${fmt(sum("debit") - sums.debit)} ₽)`);
+  if (!out.length) return [];
+  return ["Контрольные суммы выписки не совпадают с разобранными проводками: " + out.join("; ") + ". Возможна неполная выписка — проверьте исходный файл."];
+}
+
 module.exports = { parse, formatId: "ozon" };
 };
 defs["parsers/raiffeisen.cjs"] = function (module, exports, require) {
@@ -1127,9 +1165,10 @@ function parse(textPages, meta) {
   }
 
   const sums = parseHeaderSums(textPages.join("\n"));
-  if (sums && ops.length) resolveDirections(ops, sums);
+  let warnings = [];
+  if (sums && ops.length) { resolveDirections(ops, sums); warnings = controlSumWarnings(ops, sums); }
 
-  return { ops, header, ownAccount };
+  return { ops, header, ownAccount, warnings };
 }
 
 function detectOwnAccount(firstPage) {
@@ -1267,6 +1306,17 @@ function subsetClose(items, target) {
 function parseAmt(s){ return RUBS(parseFloat(s.replace(/[ \u00A0]/g,""))); }
 function flatten(textPages){ const out=[]; for(const p of textPages){ for(let raw of String(p||"").split("\n")){ const line=raw.replace(/\r/g,"").trim(); if(!line) continue; out.push(line.replace(/[ \u00A0]+/g," ")); } } return out; }
 function clean(s){ return String(s||"").replace(/\s+/g," ").trim(); }
+
+function controlSumWarnings(ops, sums) {
+  if (!sums) return [];
+  const sum = (dir) => ops.filter((o) => o.direction === dir).reduce((s, o) => s + o.amount, 0);
+  const fmt = (n) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(n);
+  const out = [];
+  if (sums.credit != null && Math.abs(sum("credit") - sums.credit) >= 0.5) out.push(`поступления: по выписке ${fmt(sums.credit)} ₽, разобрано ${fmt(sum("credit"))} ₽ (расхождение ${fmt(sum("credit") - sums.credit)} ₽)`);
+  if (sums.debit != null && Math.abs(sum("debit") - sums.debit) >= 0.5) out.push(`списания: по выписке ${fmt(sums.debit)} ₽, разобрано ${fmt(sum("debit"))} ₽ (расхождение ${fmt(sum("debit") - sums.debit)} ₽)`);
+  if (!out.length) return [];
+  return ["Контрольные суммы выписки не совпадают с разобранными проводками: " + out.join("; ") + ". Возможна неполная выписка — проверьте исходный файл."];
+}
 
 module.exports = { parse, formatId: "raiffeisen" };
 };
@@ -1599,9 +1649,10 @@ function parse(textPages, meta) {
   // Отбрасываем заведомо испорченные операции (сумма больше контрольного оборота)
   const cap = sums ? (Math.max(sums.debit || 0, sums.credit || 0)) * 1.5 : Infinity;
   const cleanOps = ops.filter((o) => o.amount <= cap);
-  if (sums && cleanOps.length) resolveDirections(cleanOps, sums);
+  let warnings = [];
+  if (sums && cleanOps.length) { resolveDirections(cleanOps, sums); warnings = controlSumWarnings(cleanOps, sums); }
 
-  return { ops: cleanOps, header, ownAccount };
+  return { ops: cleanOps, header, ownAccount, warnings };
 }
 
 function detectOwnAccount(firstPage) {
@@ -1729,6 +1780,17 @@ function parseAmt(s) { return RUBS(parseFloat(s.replace(/[ \u00A0]/g, ""))); }
 function flatten(textPages) { const out = []; for (const p of textPages) { for (let raw of String(p || "").split("\n")) { const line = raw.replace(/\r/g, "").trim(); if (!line) continue; out.push(line.replace(/[ \u00A0]+/g, " ")); } } return out; }
 function clean(s) { return String(s || "").replace(/\s+/g, " ").trim(); }
 
+function controlSumWarnings(ops, sums) {
+  if (!sums) return [];
+  const sum = (dir) => ops.filter((o) => o.direction === dir).reduce((s, o) => s + o.amount, 0);
+  const fmt = (n) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(n);
+  const out = [];
+  if (sums.credit != null && Math.abs(sum("credit") - sums.credit) >= 0.5) out.push(`поступления: по выписке ${fmt(sums.credit)} ₽, разобрано ${fmt(sum("credit"))} ₽ (расхождение ${fmt(sum("credit") - sums.credit)} ₽)`);
+  if (sums.debit != null && Math.abs(sum("debit") - sums.debit) >= 0.5) out.push(`списания: по выписке ${fmt(sums.debit)} ₽, разобрано ${fmt(sum("debit"))} ₽ (расхождение ${fmt(sum("debit") - sums.debit)} ₽)`);
+  if (!out.length) return [];
+  return ["Контрольные суммы выписки не совпадают с разобранными проводками: " + out.join("; ") + ". Возможна неполная выписка — проверьте исходный файл."];
+}
+
 module.exports = { parse, formatId: "tbank" };
 };
 defs["parsers/tochka.cjs"] = function (module, exports, require) {
@@ -1760,9 +1822,10 @@ function parse(textPages, meta) {
 
   // Подгонка направления под контрольные суммы
   const sums = parseHeaderSums(textPages[0] || "");
-  if (sums && ops.length) resolveDirections(ops, sums);
+  let warnings = [];
+  if (sums && ops.length) { resolveDirections(ops, sums); warnings = controlSumWarnings(ops, sums); }
 
-  return { ops, header, ownAccount };
+  return { ops, header, ownAccount, warnings };
 }
 
 function detectOwnAccount(firstPage) {
@@ -1895,6 +1958,17 @@ function flatten(textPages) {
 
 function clean(s){ return String(s||"").replace(/\s+/g," ").trim(); }
 
+function controlSumWarnings(ops, sums) {
+  if (!sums) return [];
+  const sum = (dir) => ops.filter((o) => o.direction === dir).reduce((s, o) => s + o.amount, 0);
+  const fmt = (n) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(n);
+  const out = [];
+  if (sums.credit != null && Math.abs(sum("credit") - sums.credit) >= 0.5) out.push(`поступления: по выписке ${fmt(sums.credit)} ₽, разобрано ${fmt(sum("credit"))} ₽ (расхождение ${fmt(sum("credit") - sums.credit)} ₽)`);
+  if (sums.debit != null && Math.abs(sum("debit") - sums.debit) >= 0.5) out.push(`списания: по выписке ${fmt(sums.debit)} ₽, разобрано ${fmt(sum("debit"))} ₽ (расхождение ${fmt(sum("debit") - sums.debit)} ₽)`);
+  if (!out.length) return [];
+  return ["Контрольные суммы выписки не совпадают с разобранными проводками: " + out.join("; ") + ". Возможна неполная выписка — проверьте исходный файл."];
+}
+
 module.exports = { parse, formatId: "tochka" };
 };
 defs["parsers/uralsib.cjs"] = function (module, exports, require) {
@@ -1978,11 +2052,13 @@ function parse(textPages, meta) {
   }
 
   const sums = parseTurnovers(fullText);
+  let warnings = [];
   if (sums && sums.debit && sums.credit) {
     resolveDirections(ops, sums);
+    warnings = controlSumWarnings(ops, sums);
   }
 
-  return { ops, header, ownAccount };
+  return { ops, header, ownAccount, warnings };
 }
 
 function buildHeader(firstPage) {
@@ -2106,6 +2182,17 @@ function sumOf(ops, dir) { return ops.filter((o) => o.direction === dir).reduce(
 function parseAmt(s) { const n = s.replace(/[ \u00A0]/g, "").replace(",", "."); return /^\d+(\.\d{1,2})?$/.test(n) ? RUBS(parseFloat(n)) : null; }
 function flatten(textPages) { const out = []; for (const p of textPages) { for (let raw of String(p || "").split("\n")) { const line = raw.replace(/\r/g, "").trim(); if (!line) continue; out.push(line.replace(/[ \u00A0]+/g, " ")); } } return out; }
 function clean(s) { return String(s || "").replace(/\s+/g, " ").trim(); }
+
+function controlSumWarnings(ops, sums) {
+  if (!sums) return [];
+  const sum = (dir) => ops.filter((o) => o.direction === dir).reduce((s, o) => s + o.amount, 0);
+  const fmt = (n) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(n);
+  const out = [];
+  if (sums.credit != null && Math.abs(sum("credit") - sums.credit) >= 0.5) out.push(`поступления: по выписке ${fmt(sums.credit)} ₽, разобрано ${fmt(sum("credit"))} ₽ (расхождение ${fmt(sum("credit") - sums.credit)} ₽)`);
+  if (sums.debit != null && Math.abs(sum("debit") - sums.debit) >= 0.5) out.push(`списания: по выписке ${fmt(sums.debit)} ₽, разобрано ${fmt(sum("debit"))} ₽ (расхождение ${fmt(sum("debit") - sums.debit)} ₽)`);
+  if (!out.length) return [];
+  return ["Контрольные суммы выписки не совпадают с разобранными проводками: " + out.join("; ") + ". Возможна неполная выписка — проверьте исходный файл."];
+}
 
 module.exports = { parse, formatId: "uralsib" };
 };
@@ -2325,6 +2412,16 @@ function analyze(ops, ownAccount, header) {
   };
   const A = (level, risk, text, reason, detail) => anomalies[level].push(anom(level, risk, text, reason, detail));
 
+  // Предупреждения о целостности выписки: контрольные суммы из шапки против
+  // разобранных проводок (их возвращают парсеры в warnings[]).
+  if (header && Array.isArray(header.warnings)) {
+    for (const w of header.warnings) {
+      if (!w) continue;
+      anomalies.warning.push(anom("warning", "Средний", "Целостность выписки",
+        "Контрольные обороты, указанные в выписке, не совпадают с суммой разобранных проводок — возможна неполная выписка или ошибка разбора.", String(w)));
+    }
+  }
+
   // -------------------- Компьютируемые признаки (по данным выписки) --------------------
 
   // 1. Транзит: парное поступление→списание в окне 1–3 дня у одного контрагента (70–110%).
@@ -2388,7 +2485,7 @@ function analyze(ops, ownAccount, header) {
 
   // 3. Займы без возврата.
   {
-    const LOAN_RE = /выдача займа|предостав.*займ|предоставлени.*займ|заем\b|заём\b|выдан.*займ/i;
+    const LOAN_RE = /выдача займа|предостав.*займ|предоставлени.*займ|(?<![а-яё])за[её]м(?![а-яё])|(?<![а-яё])займ|выдан.*займ/i;
     const loans = debit.filter((o) => LOAN_RE.test(o.purpose || ""));
     if (loans.length) {
       // Есть ли возвраты займов (поступления с маркером возврата) тем же контрагентам.
@@ -2658,7 +2755,7 @@ function splitCleanedRevenue(ops) {
     const c = categorizeOp(o);
     // Собственные счета, займы, транзит, агентские, возвраты — не выручка.
     const purpose = o.purpose || "";
-    const techRe = /сво[йя] (?:счет|счета)|между сво|собственн[ыо][йм].*счет|на (?:мой|наш) счет|возврат займа|предостав.*зай|заем\b|заём\b|займ|погашен.*займ|выдача займа|внутрибанк|межбанк|за третьих лиц|за 3-х лиц|\bвозврат\b/i;
+    const techRe = /сво[йя] (?:счет|счета)|между сво|собственн[ыо][йм].*счет|на (?:мой|наш) счет|возврат займа|предостав.*зай|(?<![а-яё])за[её]м(?![а-яё])|(?<![а-яё])займ|погашен.*займ|выдача займа|внутрибанк|межбанк|за третьих лиц|за 3-х лиц|(?<![а-яё])возврат(?![а-яё])/i;
     const isTech = techRe.test(purpose);
     if (isTech) {
       excludedOps.push({ op: o, category: c, reason: "Техническая операция (внутри банка / займы / транзит / возвраты)" });
@@ -2753,8 +2850,11 @@ function topCounterparties(ops, limit) {
     v.sum = RUBS(v.sum + o.amount);
     v.ops++;
   }
-  const arr = [...m.values()].sort((a, b) => b.sum - a.sum).slice(0, limit);
-  const total = arr.reduce((a, v) => a + v.sum, 0);
+  const all = [...m.values()].sort((a, b) => b.sum - a.sum);
+  // Доля считается от общего объёма по всем контрагентам, а не от суммы топа:
+  // иначе сумма долей показанного топа всегда 100% и ничего не значит.
+  const total = all.reduce((a, v) => a + v.sum, 0);
+  const arr = all.slice(0, limit);
   for (const v of arr) v.sharePct = total ? (v.sum / total) * 100 : 0;
   return arr;
 }
@@ -2794,13 +2894,15 @@ const CATEGORIES = {
 
 // [id, [ключевые слова/регэкспы в НИЖНЕМ регистре]]. Проверяются по приоритету.
 // Приоритет важен: "Зачисление средств...эквайринга" — выручка, а не комиссия.
+// Границы слов: в JS \b понимает только [A-Za-z0-9_], поэтому для кириллицы
+// проверяем «не буква» до/после явно: (?<![а-яё])…(?![а-яё]).
 const RULES = [
   ["ekvairing",  [/эквайринг|мерчант|торговая выручка|зачисление средств по операциям|зачисление средств торгового|зачисление средств.*операциям/i]],
-  ["taxes",      [/налог|взнос|фнс|казначейство|\bуфк\b|\bофк\b|\bетс\b|един.?налог|страховые|страхов\b|исполнительн|одк|сбор|спец.?счет/i]],
+  ["taxes",      [/(?<![а-яё])налог|(?<![а-яё])фнс(?![а-яё])|казначейств|(?<![а-яё])уфк(?![а-яё])|(?<![а-яё])офк(?![а-яё])|(?<![а-яё])етс(?![а-яё])|един.?налог|страховые|страхов.*взнос|исполнительн|(?<![а-яё])одк(?![а-яё])|(?<![а-яё])сбор(?:ы|а|у|ом|е|ов)?(?![а-яё])|(?<![а-яё])(?:сфр|пфр|фомс)(?![а-яё])|спец.?счет/i]],
   ["salary",     [/заработн|зарплат|оплат.*труд|заработная плата|отпускн|пособие|по реестру/i]],
   ["cash",       [/наличн|снятие|взнос наличн|прием наличн|внесение наличн|снят.*атм|выдача наличн|возврат наличн/i]],
-  ["bank",       [/^комисси|^п\s?лата за|^вознагражден.*банк|комисси.*банк|банк.*комисси|обслуж.*счет|обслуживание|рко\b|дбо\b|за ведение|^консультационн|пени|штраф\b/i]],
-  ["transfers",  [/перевод|перечисл|транзит|возврат займа|предостав.*зай|заем\b|заём\b|собственн.*счет|между сво|погашен.*займ|выдача займа|внутрибанк|межбанк/i]],
+  ["bank",       [/^комисси|^п\s?лата за|^вознагражден.*банк|комисси.*банк|банк.*комисси|обслуж.*счет|обслуживани[ея]\s+(?:сч[её]т|расч[её]тн)|расч[её]тно-?кассов|(?<![а-яё])рко(?![а-яё])|(?<![а-яё])дбо(?![а-яё])|за ведение|^консультационн|(?<![а-яё])пен[яию](?![а-яё])|(?<![а-яё])штраф(?![а-яё])/i]],
+  ["transfers",  [/перевод|перечисл|транзит|возврат займа|предостав.*зай|(?<![а-яё])за[её]м(?![а-яё])|(?<![а-яё])займ|(?<![а-яё])кредит|собственн.*счет|между сво|погашен.*займ|выдача займа|внутрибанк|межбанк/i]],
   ["goods",      [/оплата|за товар|за цвет|за оказанн|за услуг|по договору|по счету|аванс|поставк|аренд|за интернет|по акту|за работу|снабжен|за продукци|за материал/i]],
 ];
 

@@ -471,12 +471,38 @@ $script:FormatsJson = @'
 '@
 
 # ---------- Обработка запроса ----------
+# Защита от запросов с чужих страниц (CSRF / DNS rebinding): POST принимаем
+# только со своего origin — 127.0.0.1:PORT или localhost:PORT.
+function Test-SameOriginRequest($req) {
+  $headers = $req.headers
+  $allowed = @("127.0.0.1:$Port", "localhost:$Port")
+  if ($headers.ContainsKey('host')) {
+    $h = ([string]$headers['host']).ToLowerInvariant()
+    if ($allowed -notcontains $h) { return $false }
+  }
+  if ($headers.ContainsKey('origin')) {
+    $o = ([string]$headers['origin']).ToLowerInvariant()
+    $ok = $false
+    foreach ($a in $allowed) { if ($o -eq ('http://' + $a)) { $ok = $true; break } }
+    if (-not $ok) { return $false }
+  }
+  if ($headers.ContainsKey('sec-fetch-site')) {
+    $fs = ([string]$headers['sec-fetch-site']).ToLowerInvariant()
+    if ($fs -ne 'same-origin' -and $fs -ne 'none') { return $false }
+  }
+  return $true
+}
+
 function Handle-Client($client) {
   $req = Read-HttpRequest $client
   if (-not $req) { return }
   $s = $req.stream
   $m = $req.method
   $p = $req.path
+  if ($m -ne 'GET' -and -not (Test-SameOriginRequest $req)) {
+    Send-Json $s 403 @{ error = 'Запрос отклонён: разрешены только локальные запросы этой страницы' }
+    return
+  }
   if ($m -eq 'GET' -and $p -eq '/api/formats') {
     Send-Bytes $s 200 'application/json; charset=utf-8' ([System.Text.Encoding]::UTF8.GetBytes($script:FormatsJson)) $null
     return

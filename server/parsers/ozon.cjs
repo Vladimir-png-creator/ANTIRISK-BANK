@@ -33,9 +33,10 @@ function parse(textPages, meta) {
 
   // Сопоставить с контрольными суммами поступлений/расходов из шапки.
   const sums = parseHeaderSums(textPages[0] || "");
-  if (sums && ops.length) resolveDirections(ops, sums);
+  let warnings = [];
+  if (sums && ops.length) { resolveDirections(ops, sums); warnings = controlSumWarnings(ops, sums); }
 
-  return { ops, header, ownAccount };
+  return { ops, header, ownAccount, warnings };
 }
 
 function finishOp(cur) {
@@ -134,6 +135,17 @@ function parseAmount(s) {
 
 function clean(s) {
   return String(s || "").replace(/\s+/g, " ").trim();
+}
+
+function controlSumWarnings(ops, sums) {
+  if (!sums) return [];
+  const sum = (dir) => ops.filter((o) => o.direction === dir).reduce((s, o) => s + o.amount, 0);
+  const fmt = (n) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(n);
+  const out = [];
+  if (sums.credit != null && Math.abs(sum("credit") - sums.credit) >= 0.5) out.push(`поступления: по выписке ${fmt(sums.credit)} ₽, разобрано ${fmt(sum("credit"))} ₽ (расхождение ${fmt(sum("credit") - sums.credit)} ₽)`);
+  if (sums.debit != null && Math.abs(sum("debit") - sums.debit) >= 0.5) out.push(`списания: по выписке ${fmt(sums.debit)} ₽, разобрано ${fmt(sum("debit"))} ₽ (расхождение ${fmt(sum("debit") - sums.debit)} ₽)`);
+  if (!out.length) return [];
+  return ["Контрольные суммы выписки не совпадают с разобранными проводками: " + out.join("; ") + ". Возможна неполная выписка — проверьте исходный файл."];
 }
 
 module.exports = { parse, formatId: "ozon" };

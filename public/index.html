@@ -514,11 +514,22 @@ function setStatus(type, msg) {
 
 function setReportHeader(d, name) {
   const h = (d && d.header) || {};
+  const f = (d && d.format) || {};
+  const fl = (d && d.file) || {};
   const title = $('#reportTitle');
   const date = $('#reportDate');
   const who = h.clientName || h.account || name || '';
   if (title) title.textContent = who || 'Отчёт о проверке банковской выписки';
-  if (date) date.textContent = 'Дата проверки: ' + nowStr();
+  if (date) {
+    const parts = ['Дата проверки: ' + nowStr()];
+    const bank = h.bank || f.bank || '';
+    if (bank) parts.push('Банк: ' + bank);
+    if (f.formatName) parts.push('Формат: ' + f.formatName);
+    const fileName = (fl && fl.name) || name || '';
+    if (fileName) parts.push('Файл: ' + fileName);
+    if (fl && fl.ocr === true) parts.push('OCR');
+    date.textContent = parts.join(' · ');
+  }
 }
 
 function newCheck() {
@@ -880,7 +891,18 @@ function render(d, name) {
     setStatus('warn', '<b>Внимание:</b> ' + esc(d.error || d.parseError) + (d.summary && d.summary.ops ? ' Разобрано операций: ' + d.summary.ops : ''));
     if(!d.kpi){ return; }
   }
-  if (!d.kpi) return;
+  if (!d.kpi) {
+    // Формат распознан, но операций нет: не оставляем пустой экран.
+    const f = d.format || {};
+    const fmtName = f.formatName || f.name || '';
+    setStatus('warn', '<b>Внимание:</b> ' + (fmtName
+      ? 'Формат выписки распознан как «' + esc(fmtName) + '», но операций не найдено. Проверьте, что файл — выписка по счёту.'
+      : 'Операций в выписке не найдено.'));
+    return;
+  }
+  if (Array.isArray(d.warnings) && d.warnings.length) {
+    setStatus('warn', '<b>Внимание:</b> ' + esc(d.warnings.join('; ')));
+  }
 
   $('#drop').classList.add('hidden'); // блок загрузки скрываем на странице отчёта
   $('#results').classList.remove('hidden');

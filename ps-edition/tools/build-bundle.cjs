@@ -3,16 +3,27 @@
 // Сборка браузерного бандла ba-core.js из серверных JS-модулей
 // (bank-detection, парсеры, анализ, owner-extract, text-encoding).
 // Node-версия и PS-версия используют один и тот же код разбора:
-// исходники лежат в ../server, бандл кладётся в public/js/ba-core.js.
+// исходники лежат в ../server (репозиторий) или в server/ рядом с tools (PS-архив),
+// бандл кладётся в public/js/ba-core.js.
 //
-// Запуск: node tools/build-bundle.cjs
+// Запуск: node tools/build-bundle.cjs (из папки ps-edition или из корня PS-архива)
 
 const fs = require("node:fs");
 const path = require("node:path");
 
-const root = path.join(__dirname, "..", "..");            // bank-analyzer
-const serverDir = path.join(root, "server");
-const outFile = path.join(__dirname, "..", "public", "js", "ba-core.js");
+const root = path.join(__dirname, "..", "..");            // bank-analyzer (репозиторий)
+const psRoot = path.join(__dirname, "..");                  // ps-edition или корень PS-архива
+// Сначала ищем исходники рядом с ps-edition (вид репозитория), затем в самой
+// папке PS-версии (вид архива, куда server/ кладётся рядом с public/).
+const serverDir = fs.existsSync(path.join(root, "server", "bank-detection.cjs"))
+  ? path.join(root, "server")
+  : path.join(psRoot, "server");
+const outFile = path.join(psRoot, "public", "js", "ba-core.js");
+
+if (!fs.existsSync(path.join(serverDir, "bank-detection.cjs"))) {
+  console.error("Не найдена папка server с JS-исходниками (ожидается " + serverDir + ")");
+  process.exit(1);
+}
 
 const modules = [
   "bank-detection.cjs",

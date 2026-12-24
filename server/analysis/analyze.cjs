@@ -81,6 +81,16 @@ function analyze(ops, ownAccount, header) {
   };
   const A = (level, risk, text, reason, detail) => anomalies[level].push(anom(level, risk, text, reason, detail));
 
+  // Предупреждения о целостности выписки: контрольные суммы из шапки против
+  // разобранных проводок (их возвращают парсеры в warnings[]).
+  if (header && Array.isArray(header.warnings)) {
+    for (const w of header.warnings) {
+      if (!w) continue;
+      anomalies.warning.push(anom("warning", "Средний", "Целостность выписки",
+        "Контрольные обороты, указанные в выписке, не совпадают с суммой разобранных проводок — возможна неполная выписка или ошибка разбора.", String(w)));
+    }
+  }
+
   // -------------------- Компьютируемые признаки (по данным выписки) --------------------
 
   // 1. Транзит: парное поступление→списание в окне 1–3 дня у одного контрагента (70–110%).
@@ -144,7 +154,7 @@ function analyze(ops, ownAccount, header) {
 
   // 3. Займы без возврата.
   {
-    const LOAN_RE = /выдача займа|предостав.*займ|предоставлени.*займ|заем\b|заём\b|выдан.*займ/i;
+    const LOAN_RE = /выдача займа|предостав.*займ|предоставлени.*займ|(?<![а-яё])за[её]м(?![а-яё])|(?<![а-яё])займ|выдан.*займ/i;
     const loans = debit.filter((o) => LOAN_RE.test(o.purpose || ""));
     if (loans.length) {
       // Есть ли возвраты займов (поступления с маркером возврата) тем же контрагентам.
@@ -414,7 +424,7 @@ function splitCleanedRevenue(ops) {
     const c = categorizeOp(o);
     // Собственные счета, займы, транзит, агентские, возвраты — не выручка.
     const purpose = o.purpose || "";
-    const techRe = /сво[йя] (?:счет|счета)|между сво|собственн[ыо][йм].*счет|на (?:мой|наш) счет|возврат займа|предостав.*зай|заем\b|заём\b|займ|погашен.*займ|выдача займа|внутрибанк|межбанк|за третьих лиц|за 3-х лиц|\bвозврат\b/i;
+    const techRe = /сво[йя] (?:счет|счета)|между сво|собственн[ыо][йм].*счет|на (?:мой|наш) счет|возврат займа|предостав.*зай|(?<![а-яё])за[её]м(?![а-яё])|(?<![а-яё])займ|погашен.*займ|выдача займа|внутрибанк|межбанк|за третьих лиц|за 3-х лиц|(?<![а-яё])возврат(?![а-яё])/i;
     const isTech = techRe.test(purpose);
     if (isTech) {
       excludedOps.push({ op: o, category: c, reason: "Техническая операция (внутри банка / займы / транзит / возвраты)" });
@@ -509,8 +519,11 @@ function topCounterparties(ops, limit) {
     v.sum = RUBS(v.sum + o.amount);
     v.ops++;
   }
-  const arr = [...m.values()].sort((a, b) => b.sum - a.sum).slice(0, limit);
-  const total = arr.reduce((a, v) => a + v.sum, 0);
+  const all = [...m.values()].sort((a, b) => b.sum - a.sum);
+  // Доля считается от общего объёма по всем контрагентам, а не от суммы топа:
+  // иначе сумма долей показанного топа всегда 100% и ничего не значит.
+  const total = all.reduce((a, v) => a + v.sum, 0);
+  const arr = all.slice(0, limit);
   for (const v of arr) v.sharePct = total ? (v.sum / total) * 100 : 0;
   return arr;
 }

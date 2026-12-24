@@ -515,11 +515,22 @@ function setStatus(type, msg) {
 
 function setReportHeader(d, name) {
   const h = (d && d.header) || {};
+  const f = (d && d.format) || {};
+  const fl = (d && d.file) || {};
   const title = $('#reportTitle');
   const date = $('#reportDate');
   const who = h.clientName || h.account || name || '';
   if (title) title.textContent = who || 'Отчёт о проверке банковской выписки';
-  if (date) date.textContent = 'Дата проверки: ' + nowStr();
+  if (date) {
+    const parts = ['Дата проверки: ' + nowStr()];
+    const bank = h.bank || f.bank || '';
+    if (bank) parts.push('Банк: ' + bank);
+    if (f.formatName) parts.push('Формат: ' + f.formatName);
+    const fileName = (fl && fl.name) || name || '';
+    if (fileName) parts.push('Файл: ' + fileName);
+    if (fl && fl.ocr === true) parts.push('OCR');
+    date.textContent = parts.join(' · ');
+  }
 }
 
 function newCheck() {
@@ -930,13 +941,14 @@ async function upload(file) {
     }
     const rawText = textPages.join('\n');
     const det = BA.detect(rawText, file.name);
-    let ops = [], header = {}, parseError = null, data = null;
+    let ops = [], header = {}, parseError = null, data = null, warnings = [];
     if (det.format) {
       const parser = BA.getParser(det.format);
       if (parser) {
         const r = parser.parse(textPages, meta);
         ops = r.ops || [];
         header = r.header || {};
+        warnings = Array.isArray(r.warnings) ? r.warnings : [];
       } else if (det.kind === 'txt') {
         const r = BA.parseTxtPlaceholder(rawText);
         data = { error: r.error, format: det, ops: [], header: {}, analysis: null };
@@ -955,7 +967,7 @@ async function upload(file) {
       if (ops.length) analysis = BA.analyze(ops, header.account, header);
       data = {
         file: { name: file.name, size: buf.byteLength, pages: textPages.length, ocr: meta.ocr === true },
-        format: det, parseError: parseError, parseWarn: parseWarn, header: header,
+        format: det, parseError: parseError, parseWarn: parseWarn, warnings: warnings, header: header,
         summary: {
           ops: ops.length,
           credit: (analysis && analysis.kpi) ? analysis.kpi.creditTotal : 0,
@@ -974,7 +986,6 @@ async function upload(file) {
     }
     $('#loading').style.display = 'none';
     render(data, currentFileName);
-    if (data && data.parseWarn) setStatus('warn', '<b>Внимание:</b> ' + esc(data.parseWarn));
   } catch (err) {
     $('#loading').style.display = 'none';
     setStatus('err', '<b>Ошибка:</b> ' + esc(String((err && err.message) || err)));
@@ -1007,7 +1018,17 @@ function render(d, name) {
     setStatus('warn', '<b>Внимание:</b> ' + esc(d.error || d.parseError) + (d.summary && d.summary.ops ? ' Разобрано операций: ' + d.summary.ops : ''));
     if(!d.kpi){ return; }
   }
-  if (!d.kpi) return;
+  if (!d.kpi) {
+    // Формат распознан, но операций нет: не оставляем пустой экран.
+    const f = d.format || {};
+    const fmtName = f.formatName || f.name || '';
+    setStatus('warn', '<b>Внимание:</b> ' + (fmtName
+      ? 'Формат выписки распознан как «' + esc(fmtName) + '», но операций не найдено. Проверьте, что файл — выписка по счёту.'
+      : 'Операций в выписке не найдено.'));
+    return;
+  }
+  const _wlist = [d.parseWarn].concat(Array.isArray(d.warnings) ? d.warnings : []).filter(Boolean);
+  if (_wlist.length) setStatus('warn', '<b>Внимание:</b> ' + esc(_wlist.join(' ')));
 
   $('#drop').classList.add('hidden'); // блок загрузки скрываем на странице отчёта
   $('#results').classList.remove('hidden');
