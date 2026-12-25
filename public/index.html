@@ -1140,12 +1140,15 @@ function renderRiskCalc(risk) {
   }
   const highT = th.high != null ? th.high : 55;
   const medT = th.medium != null ? th.medium : 15;
+  const cnt = risk.counts || {};
+  const countsLine = `Сработавших признаков: критических — ${fmt(cnt.critical || 0)}, высоких — ${fmt(cnt.high || 0)}, средних — ${fmt(cnt.medium || 0)}, инфо — ${fmt(cnt.info || 0)}. `;
   box.innerHTML =
     '<details class="risk-calc">' +
     '<summary>Как рассчитан риск</summary>' +
     '<div class="rc-body">' +
       `<p class="rc-formula">Балл — вероятность хотя бы одной находки: 1 − Π(1 − p). p = уверенность признака × материальность. Уверенность: критический 70%, высокий 40%, средний 15%, инфо 4%. Материальность учитывает число находок и долю операций/оборота; для структурных признаков — поправка на объём выписки. ` +
-      `Уровень: «Высокий» — от ${fmt(highT)}%, «Средний» — от ${fmt(medT)}%, ниже — «Низкий». Сейчас: ${fmt(risk.score)} → «${esc(risk.level)}».</p>` +
+      `Уровень: «Высокий» — от ${fmt(highT)}%, «Средний» — от ${fmt(medT)}%, ниже — «Низкий». Сейчас: ${fmt(risk.score)} → «${esc(risk.level)}». ` +
+      countsLine + '</p>' +
       table +
       '<p class="rc-note">Признаки-заготовки (требуют внешних источников) в расчёт не входят. Оценка справочная: признак — основание для проверки, а не факт нарушения.</p>' +
     '</div></details>';

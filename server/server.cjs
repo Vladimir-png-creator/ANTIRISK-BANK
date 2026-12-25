@@ -18,6 +18,7 @@ const { ocrPdf, ocrSupported } = require("./ocr.cjs");
 const { htmlToPdf, pdfExportAvailable } = require("./pdf-export.cjs");
 const { decodeText } = require("./text-encoding.cjs");
 const { extractOwner } = require("./owner-extract.cjs");
+const { extractPeriodFromText } = require("./period-extract.cjs");
 const update = require("./update.cjs");
 
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
@@ -204,8 +205,10 @@ async function handleAnalyze(req, res) {
   }
 
   const ext = path.extname(file.name).toLowerCase();
-  const isPdf = ext === ".pdf";
-  const isTxt = ext === ".txt" || ext === ".csv" || !isPdf;
+  // PDF определяем и по расширению, и по сигнатуре файла «%PDF-»: файл без
+  // расширения с PDF-содержимым разбирается как PDF, а не как TXT.
+  const isPdf = ext === ".pdf" || (file.buffer.length >= 5 && file.buffer.subarray(0, 5).toString("latin1") === "%PDF-");
+  const isTxt = !isPdf;
 
   let textPages;
   let meta = {};
@@ -284,8 +287,9 @@ async function handleAnalyze(req, res) {
     if (!header.clientInn && owner.inn) header.clientInn = owner.inn;
   }
 
-  // Период выписки: из имени файла, если парсер его не заполнил.
+  // Период выписки: из имени файла, если парсер его не заполнил; иначе — из текста шапки.
   if (!header.period) header.period = extractPeriodFromName(file.name);
+  if (!header.period) header.period = extractPeriodFromText(rawText);
 
   if (warnings.length) header.warnings = warnings;
 

@@ -29,6 +29,7 @@ const modules = [
   "bank-detection.cjs",
   "owner-extract.cjs",
   "text-encoding.cjs",
+  "period-extract.cjs",
   "parsers/index.cjs",
   "parsers/alfa.cjs",
   "parsers/ce-1c.cjs",
@@ -91,6 +92,7 @@ parts.push("var parsers = load('parsers/index.cjs');");
 parts.push("var analyzeMod = load('analysis/analyze.cjs');");
 parts.push("var owner = load('owner-extract.cjs');");
 parts.push("var enc = load('text-encoding.cjs');");
+parts.push("var periodMod = load('period-extract.cjs');");
 parts.push("global.BA = {");
 parts.push("  detect: detection.detect,");
 parts.push("  listFormats: detection.listFormats,");
@@ -98,7 +100,8 @@ parts.push("  getParser: parsers.getParser,");
 parts.push("  parseTxtPlaceholder: parsers.parseTxtPlaceholder,");
 parts.push("  analyze: analyzeMod.analyze,");
 parts.push("  extractOwner: owner.extractOwner,");
-parts.push("  decodeText: enc.decodeText");
+parts.push("  decodeText: enc.decodeText,");
+parts.push("  extractPeriodFromText: periodMod.extractPeriodFromText");
 parts.push("};");
 parts.push("})(typeof window !== 'undefined' ? window : this);");
 

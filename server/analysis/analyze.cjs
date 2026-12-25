@@ -351,7 +351,10 @@ function analyze(ops, ownAccount, header) {
     const seen = new Map();
     let dups = 0;
     for (const o of ops) {
-      const k = `${o.date}|${o.amount}|${key(o)}|${o.direction}`;
+      // № документа входит в ключ: однотипные платежи по разным платёжным
+      // поручениям в один день — не дубли.
+      const doc = o.docNumber == null ? "" : String(o.docNumber).trim();
+      const k = `${o.date}|${o.amount}|${key(o)}|${o.direction}|${doc}`;
       seen.set(k, (seen.get(k) || 0) + 1);
     }
     for (const v of seen.values()) if (v > 1) dups += v - 1;
@@ -614,12 +617,23 @@ function topCounterparties(ops, limit) {
   return arr;
 }
 
+// Нерабочие дни по производственному календарю РФ (пятидневка), 2025–2026:
+// праздничные дни (ст. 112 ТК РФ) и перенесённые выходные
+// (ПП РФ от 04.10.2024 № 1335 — 2025, ПП РФ от 24.09.2025 № 1466 — 2026).
+const RU_HOLIDAYS = {
+  2025: ["01.01", "02.01", "03.01", "04.01", "05.01", "06.01", "07.01", "08.01", "23.02", "08.03", "01.05", "02.05", "08.05", "09.05", "12.06", "13.06", "03.11", "04.11", "31.12"],
+  2026: ["01.01", "02.01", "03.01", "04.01", "05.01", "06.01", "07.01", "08.01", "09.01", "23.02", "08.03", "09.03", "01.05", "09.05", "11.05", "12.06", "04.11", "31.12"],
+};
+
 function isWeekend(ddmmyyyy) {
   if (!ddmmyyyy) return false;
   const [d, m, y] = ddmmyyyy.split(".").map(Number);
   const date = new Date(y, m - 1, d);
   const day = date.getDay();
-  return day === 0 || day === 6;
+  if (day === 0 || day === 6) return true;
+  const norm = String(d).padStart(2, "0") + "." + String(m).padStart(2, "0");
+  const list = RU_HOLIDAYS[y];
+  return !!list && list.indexOf(norm) >= 0;
 }
 
 function fmtMoney(n) {

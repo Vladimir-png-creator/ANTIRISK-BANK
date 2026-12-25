@@ -920,7 +920,12 @@ async function upload(file) {
     if (typeof BA === 'undefined') throw new Error('Не загружен модуль анализа (js/ba-core.js)');
     const buf = await file.arrayBuffer();
     const ext = ((/\.([^.\/\\]+)$/.exec(file.name) || ['', ''])[1] || '').toLowerCase();
-    const isPdf = ext === 'pdf';
+    let isPdf = ext === 'pdf';
+    if (!isPdf && buf.byteLength >= 5) {
+      // файл без расширения, но с сигнатурой PDF («%PDF-»)
+      const h5 = new Uint8Array(buf, 0, 5);
+      if (h5[0] === 0x25 && h5[1] === 0x50 && h5[2] === 0x44 && h5[3] === 0x46 && h5[4] === 0x2D) isPdf = true;
+    }
     let textPages = [], meta = {}, parseWarn = null;
     if (isPdf) {
       const r = await extractPdfInBrowser(buf);
@@ -963,6 +968,7 @@ async function upload(file) {
         if (!header.clientInn && owner.inn) header.clientInn = owner.inn;
       }
       if (!header.period) header.period = extractPeriodFromName(file.name);
+      if (!header.period && BA.extractPeriodFromText) header.period = BA.extractPeriodFromText(rawText);
       let analysis = null;
       if (ops.length) analysis = BA.analyze(ops, header.account, header);
       data = {
@@ -1266,12 +1272,15 @@ function renderRiskCalc(risk) {
   }
   const highT = th.high != null ? th.high : 55;
   const medT = th.medium != null ? th.medium : 15;
+  const cnt = risk.counts || {};
+  const countsLine = `Сработавших признаков: критических — ${fmt(cnt.critical || 0)}, высоких — ${fmt(cnt.high || 0)}, средних — ${fmt(cnt.medium || 0)}, инфо — ${fmt(cnt.info || 0)}. `;
   box.innerHTML =
     '<details class="risk-calc">' +
     '<summary>Как рассчитан риск</summary>' +
     '<div class="rc-body">' +
       `<p class="rc-formula">Балл — вероятность хотя бы одной находки: 1 − Π(1 − p). p = уверенность признака × материальность. Уверенность: критический 70%, высокий 40%, средний 15%, инфо 4%. Материальность учитывает число находок и долю операций/оборота; для структурных признаков — поправка на объём выписки. ` +
-      `Уровень: «Высокий» — от ${fmt(highT)}%, «Средний» — от ${fmt(medT)}%, ниже — «Низкий». Сейчас: ${fmt(risk.score)} → «${esc(risk.level)}».` +
+      `Уровень: «Высокий» — от ${fmt(highT)}%, «Средний» — от ${fmt(medT)}%, ниже — «Низкий». Сейчас: ${fmt(risk.score)} → «${esc(risk.level)}». ` +
+      countsLine +
       '</p>' +
       table +
       '<p class="rc-note">Признаки-заготовки (требуют внешних источников) в расчёт не входят. Оценка справочная: признак — основание для проверки, а не факт нарушения.</p>' +

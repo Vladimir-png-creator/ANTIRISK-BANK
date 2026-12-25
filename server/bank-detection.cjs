@@ -156,6 +156,9 @@ function detect(text, fileName) {
   // и для «...», и для "...".
   const lower = String(text || "").slice(0, 4000).replace(/[«»“”„]/g, '"');
   const ext = (fileName || "").toLowerCase();
+  // Расширение известно (pdf/txt/csv) — ограничиваем вид формата; если
+  // расширения нет (файл «vypiska»), ищем среди всех форматов по содержимому.
+  const knownExt = /\.(pdf|txt|csv)$/.test(ext);
   const isPdf = ext.endsWith(".pdf");
   const isTxt = ext.endsWith(".txt") || ext.endsWith(".csv") || !isPdf;
 
@@ -164,8 +167,10 @@ function detect(text, fileName) {
   let best = null;
   for (const key of Object.keys(FORMATS)) {
     const f = FORMATS[key];
-    if (f.kind === "pdf" && !isPdf) continue;
-    if (f.kind === "txt" && !isTxt) continue;
+    if (knownExt) {
+      if (f.kind === "pdf" && !isPdf) continue;
+      if (f.kind === "txt" && !isTxt) continue;
+    }
     const matched = f.signals.filter((re) => re.test(lower)).length;
     if (matched === 0) continue;
     const confidence = matched / f.signals.length;
