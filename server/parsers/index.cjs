@@ -13,9 +13,11 @@ const tbank = require("./tbank.cjs");
 const alfa = require("./alfa.cjs");
 const nstan = require("./nstan.cjs");
 const uralsib = require("./uralsib.cjs");
+const unicredit = require("./unicredit.cjs");
 
 const REGISTRY = {
   "sber-business": sber,
+  "unicredit": unicredit,
   "ce-1c": ce1c,
   "vtb": vtb,
   "ozon": ozon,

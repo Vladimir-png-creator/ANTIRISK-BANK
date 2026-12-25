@@ -38,6 +38,7 @@ const modules = [
   "parsers/sber-business.cjs",
   "parsers/tbank.cjs",
   "parsers/tochka.cjs",
+  "parsers/unicredit.cjs",
   "parsers/uralsib.cjs",
   "parsers/vtb.cjs",
   "analysis/analyze.cjs",
