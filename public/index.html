@@ -59,6 +59,13 @@ body{
 .status.warn{display:block;background:#FFF6E6;color:#7A4B00;border:1px solid #F3DBAC}
 .status.ok{display:block;background:#E6F5EC;color:#1E5C38;border:1px solid #BFE5CB}
 .status.hidden{display:none!important}
+.report-warn{margin:0 0 16px;padding:13px 16px;border-radius:12px;font-size:13.5px;line-height:1.55;
+  background:#FFF6E6;color:#7A4B00;border:1px solid #F3DBAC}
+.report-warn.hidden{display:none!important}
+.report-warn b{color:#5E3800}
+.report-warn ul{margin:6px 0 0;padding-left:18px}
+.report-warn li{margin:0 0 4px}
+
 
 .actions-bar{max-width:600px;margin:0 auto 30px;display:flex;flex-direction:column;gap:10px}
 .action-row{display:flex;justify-content:center;gap:12px;flex-wrap:wrap}
@@ -326,6 +333,8 @@ select.tool{background:#fff;border:1px solid #D4DDE8;color:var(--ink);border-rad
       <div class="rp-meta"><span id="reportDate">Дата проверки: —</span></div>
     </div>
 
+    <div id="reportWarn" class="report-warn hidden"></div>
+
     <div class="report-actions risk-actions">
       <div id="riskBadge" class="risk-badge hidden"><span class="rb-level"></span><span class="rb-score"></span></div>
       <div class="ra-btns">
@@ -469,7 +478,7 @@ select.tool{background:#fff;border:1px solid #D4DDE8;color:var(--ink);border-rad
 <footer class="site-foot" id="siteFoot">
   <a class="legal-link" href="/about">Сведения о продукте</a>
   <a class="legal-link" href="/legal">Правовая информация</a>
-  <span class="site-ver">2.3.4</span>
+  <span class="site-ver">2.3.5</span>
 </footer>
 
 <div id="shutdownModal" class="modal hidden">
@@ -545,6 +554,7 @@ function newCheck() {
   clear('#top-debit'); clear('#struct-credit'); clear('#struct-debit');
   clear('#conclusion'); clear('#rev-in-area'); clear('#rev-out-area');
   clear('#reqList'); clear('#yearOver'); clear('#yearTable');
+  const rw = $('#reportWarn'); if (rw) { rw.classList.add('hidden'); rw.innerHTML = ''; }
   const yr = $('#yearOver'); if (yr) yr.classList.add('absent');
   const title = $('#reportTitle'); if (title) title.textContent = 'Отчёт о проверке банковской выписки';
   const date = $('#reportDate'); if (date) date.textContent = 'Дата проверки: —';
@@ -612,6 +622,10 @@ function buildPdfHtml() {
 
 const PDF_CSS = `
 *{box-sizing:border-box}
+.report-warn{margin:0 20px 10px;padding:11px 14px;border-radius:10px;background:#FFF6E6;border:1px solid #F3DBAC;color:#5E3800;font-size:11.5px;line-height:1.5;page-break-inside:avoid}
+.report-warn b{display:block;margin-bottom:4px}
+.report-warn ul{margin:4px 0 0;padding-left:16px}
+.report-warn li{margin:0 0 3px}
 body{font-family:"Segoe UI",Tahoma,Arial,sans-serif;color:#16202B;background:#fff;margin:0;padding:0;font-size:12.5px;line-height:1.5}
 .res-panel{background:linear-gradient(135deg,#153A58,#1B5B8A);color:#fff;border-radius:12px;padding:14px 18px;margin:0 20px 12px}
 .res-panel .rp-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -865,8 +879,19 @@ function upload(file) {
     });
 }
 
+function renderWarnBox(d) {
+  const box = $('#reportWarn');
+  if (!box) return;
+  const w = [d.parseWarn].concat(Array.isArray(d.warnings) ? d.warnings : []).filter(Boolean);
+  if (!w.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  box.innerHTML = '<b>Внимание к разбору выписки:</b><ul>' +
+    w.map((x) => `<li>${esc(x)}</li>`).join('') + '</ul>';
+}
+
 function render(d, name) {
   setReportHeader(d, name);
+  renderWarnBox(d);
   DATA = d;
   const h = d.header || {};
 

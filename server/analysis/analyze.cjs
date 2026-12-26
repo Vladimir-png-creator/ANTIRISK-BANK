@@ -313,9 +313,12 @@ function analyze(ops, ownAccount, header) {
   {
     const cashShare = kpi.cashShareInCleaned || 0;
     if (cashShare > 20) {
+      const cashSum = cleanedRevenue.cash || 0;
+      const cashOps = (cleanedRevenue.inOps || []).filter((x) => x.category === "cash").length;
       A("warning", "Высокий", "Высокая доля наличных",
         `Значительная часть выручки поступает наличными без документального подтверждения источников. ${NOTE}.`,
-        `${cashShare.toFixed(1)}% очищенной выручки`);
+        `${cashShare.toFixed(1)}% очищенной выручки`,
+        { count: Math.max(1, cashOps), opsAffected: cashOps, sumAffected: cashSum });
     }
   }
 
@@ -398,9 +401,9 @@ function analyze(ops, ownAccount, header) {
   const RISK_COV_FULL = 0.05;   // 5% операций или оборота — полная материальность
   const RISK_PF_OPS = 60;       // структурным признакам верим с 60 операций
   const RISK_PF_DAYS = 90;      // или с 90 дней периода
-  const RISK_THRESHOLDS = { high: 55, medium: 15 }; // пороги в процентах (score = prob × 100), откалиброваны на реальных выписках
+  const RISK_THRESHOLDS = { high: 45, medium: 15 }; // пороги в процентах (score = prob × 100), откалиброваны на реальных выписках
   const STRUCTURAL_SIGNS = new Set([
-    'Околонулевой чистый поток', 'Концентрация потока', 'Высокая доля наличных', 'Несоответствие назначения профилю',
+    'Околонулевой чистый поток', 'Концентрация потока', 'Несоответствие назначения профилю',
   ]);
   // Структурные признаки (форма всей выписки) на реальных данных срабатывают часто:
   // понижаем их уверенность вдвое, иначе 2 обычных структурных признака дают «Высокий».

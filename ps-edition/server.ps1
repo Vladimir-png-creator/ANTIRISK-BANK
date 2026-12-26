@@ -9,7 +9,7 @@
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PublicDir = Join-Path $Root 'public'
-$Version = '2.3.4'
+$Version = '2.3.5'
 $UpdateUrl = 'https://api.github.com/repos/Vladimir-png-creator/ANTIRISK-BANK/releases/latest'
 
 if ($Port -le 0) {

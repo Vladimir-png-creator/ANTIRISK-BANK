@@ -1625,12 +1625,12 @@ function extractCounterparty(txt, ownAccount, firstAccount, direction, accounts,
   const bikMatch = txt.match(/БИК\s+\d{9}\s*(.*)/);
   if (bikMatch) {
     bank = bikMatch[1].trim();
-    const cut = bank.search(/Оплата|Взносы|Зачисление|Прием|Принят|Комиссия|Плата\b|Перечисление|Единый|Возврат|Погашен|в том числе|НДС|Счет|Договор|Вознаграждение/i);
+    const cut = bank.search(/(?<![А-ЯЁа-яёA-Za-z])(Оплата|Взносы|Зачисление|Прием|Принят|Комиссия|Плата|Перечисление|Единый|Возврат|Погашен|в том числе|НДС|Счет|Договор|Вознаграждение)(?![А-ЯЁа-яёA-Za-z])/i);
     if (cut > 0) bank = bank.slice(0, cut).trim();
     if (!bank) bank = null;
   }
 
-  const isOwnerLine = (l) => /ИНДИВИДУАЛЬНЫЙ ПРЕДПРИНИМАТЕЛЬ|КОРОСТЕЛЕВА/i.test(l);
+  const isOwnerLine = (l) => /ИНДИВИДУАЛЬНЫЙ ПРЕДПРИНИМАТЕЛЬ/i.test(l);
   const isNumberLine = (l) => /^\d[\d\s]*$/.test(l);
 
   if (direction === "debit") {
@@ -1639,7 +1639,7 @@ function extractCounterparty(txt, ownAccount, firstAccount, direction, accounts,
       const collected = [];
       for (let i = amtIdx - 1; i >= 0; i--) {
         const l = lines[i].trim();
-        if (!l || isNumberLine(l) || isOwnerLine(l) || /(^|[^А-ЯЁA-Z])\bБИК\b/i.test(l)) break;
+        if (!l || isNumberLine(l) || isOwnerLine(l) || /(?<![А-ЯЁа-яёA-Za-z])БИК(?![А-ЯЁа-яёA-Za-z])/i.test(l)) break;
         collected.unshift(l);
       }
       if (collected.length) name = collected.join(" ");
@@ -1654,7 +1654,7 @@ function extractCounterparty(txt, ownAccount, firstAccount, direction, accounts,
       // кредит: после первого счёта идут ИНН и имя/банк контрагента.
       // Пропускаем короткие числовые строки (ИНН 10/12), собираем строки-имена,
       // стоп на счёте владельца (20 цифр), строке владельца или не-имённой строке.
-      const knownNonName = /^\d{10}$|^\d{12}$|^Российский|^БИК|^Дата\b|^Счет\b/i;
+      const knownNonName = /^\d{10}$|^\d{12}$|^Российский|^БИК|^Дата(?![А-ЯЁа-яёA-Za-z])|^Счет(?![А-ЯЁа-яёA-Za-z])/i;
       for (let i = acctIdx[0] + 1; i < lines.length; i++) {
         const l = lines[i].trim();
         if (!l) continue;
@@ -1690,7 +1690,7 @@ function extractPurpose(txt) {
   // убрать "БИК <код>" в начале
   const noBik = after.replace(/^БИК\s+\d{9}\s*/, "");
   // найти маркер начала назначения
-  const marker = noBik.search(/\b(Оплата|Зачисление|Взносы|Прием наличных|Принят|Комисси|Перечисление|Единый|Возврат|Погаш|Счет|Договор|Аренд|Заработн|Плата за|Выдача|Обеспечение|Исполнительное|Предоставление|Списание|Удержан|По договору)\b/i);
+  const marker = noBik.search(/(?<![А-ЯЁа-яёA-Za-z])(Оплата|Предоплат[А-ЯЁа-яё]*|Доплат[А-ЯЁа-яё]*|Выплат[А-ЯЁа-яё]*|Зачислени[ея]|Взнос[А-ЯЁа-яё]*|При[её]м наличных|Принят[А-ЯЁа-яё]*|Комисси[яи]|Комиссион[А-ЯЁа-яё]*|Перечисление|Единый|Возврат[А-ЯЁа-яё]*|Погаш[А-ЯЁа-яё]*|Сч[её]т[А-ЯЁа-яё]*|Договор[А-ЯЁа-яё]*|Аренд[А-ЯЁа-яё]*|Заработн[А-ЯЁа-яё]*|Плата за|Выдач[А-ЯЁа-яё]*|Обеспечени[ея]|Исполнительн[А-ЯЁа-яё]*|Предоставлени[ея]|Списани[ея]|Удержан[А-ЯЁа-яё]*|По договору|Покупк[А-ЯЁа-яё]*|На хозяйственные нужды|По решению)(?![А-ЯЁа-яёA-Za-z])/i);
   if (marker > 0) {
     return noBik.slice(marker).trim();
   }
@@ -2286,7 +2286,7 @@ const CREDIT_MARKERS = [
   /поступлен/i,
   /возврат/i,
   /пополнен/i,
-  /перевод\s+с\s+нашего\s+счета\s+на\s+счет\b/i,
+  /перевод\s+с\s+нашего\s+счета\s+на\s+счет(?![А-ЯЁа-яёA-Za-z])/i,
 ];
 
 // Признаки СПИСАНИЯ (Дебет). Имеют приоритет над кредитными маркерами,
@@ -2304,7 +2304,7 @@ const DEBIT_MARKERS = [
   /страхов/i,
   /погаш/i,
   /возмещ/i,
-  /перечисл(?:ение|ены)\s+средств\s+за\b/i,
+  /перечисл(?:ение|ены)\s+средств\s+за(?![А-ЯЁа-яёA-Za-z])/i,
 ];
 
 // Направление для строки «Перевод со счёта *X на счёт *Y»:
@@ -2925,9 +2925,12 @@ function analyze(ops, ownAccount, header) {
   {
     const cashShare = kpi.cashShareInCleaned || 0;
     if (cashShare > 20) {
+      const cashSum = cleanedRevenue.cash || 0;
+      const cashOps = (cleanedRevenue.inOps || []).filter((x) => x.category === "cash").length;
       A("warning", "Высокий", "Высокая доля наличных",
         `Значительная часть выручки поступает наличными без документального подтверждения источников. ${NOTE}.`,
-        `${cashShare.toFixed(1)}% очищенной выручки`);
+        `${cashShare.toFixed(1)}% очищенной выручки`,
+        { count: Math.max(1, cashOps), opsAffected: cashOps, sumAffected: cashSum });
     }
   }
 
@@ -3010,9 +3013,9 @@ function analyze(ops, ownAccount, header) {
   const RISK_COV_FULL = 0.05;   // 5% операций или оборота — полная материальность
   const RISK_PF_OPS = 60;       // структурным признакам верим с 60 операций
   const RISK_PF_DAYS = 90;      // или с 90 дней периода
-  const RISK_THRESHOLDS = { high: 55, medium: 15 }; // пороги в процентах (score = prob × 100), откалиброваны на реальных выписках
+  const RISK_THRESHOLDS = { high: 45, medium: 15 }; // пороги в процентах (score = prob × 100), откалиброваны на реальных выписках
   const STRUCTURAL_SIGNS = new Set([
-    'Околонулевой чистый поток', 'Концентрация потока', 'Высокая доля наличных', 'Несоответствие назначения профилю',
+    'Околонулевой чистый поток', 'Концентрация потока', 'Несоответствие назначения профилю',
   ]);
   // Структурные признаки (форма всей выписки) на реальных данных срабатывают часто:
   // понижаем их уверенность вдвое, иначе 2 обычных структурных признака дают «Высокий».
