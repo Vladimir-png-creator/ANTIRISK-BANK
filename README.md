@@ -69,7 +69,7 @@ start.bat не использует PowerShell Start-Process — сервер з
   распознаётся системным Windows OCR (`server/ocr.cjs` + `server/ocr-worker.ps1`):
   страницы рендерятся PDFium в изображение и распознаются On-Device OCR
   (Windows.Media.Ocr, русский язык), без внешних зависимостей.
-- **Парсеры (10 форматов)** — `server/parsers/`:
+- **Парсеры (11 форматов)** — `server/parsers/`:
   - СберБизнес (PDF) — `sber-business.cjs`
   - ВТБ (PDF) — `vtb.cjs`
   - Альфа-Банк (PDF) — `alfa.cjs`
@@ -79,6 +79,7 @@ start.bat не использует PowerShell Start-Process — сервер з
   - Райффайзенбанк (PDF) — `raiffeisen.cjs`
   - Нац.стандарт (PDF) — `nstan.cjs`
   - ПАО «БАНК УРАЛСИБ» (PDF) — `uralsib.cjs`
+  - АО «ЮниКредит Банк» (PDF) — `unicredit.cjs`
   - 1CClientBankExchange (TXT) — `ce-1c.cjs`
 - **Анализ** — `server/analysis/analyze.cjs`, `categorize.cjs`, `report.cjs`:
   - KPI: поступления, списания, оборот, чистый результат, комиссии банка,
@@ -226,6 +227,7 @@ bank-analyzer/
 │   │   ├── raiffeisen.cjs     # Райффайзенбанк PDF
 │   │   ├── nstan.cjs          # Нац.стандарт PDF
 │   │   ├── uralsib.cjs        # ПАО «БАНК УРАЛСИБ» PDF
+│   │   ├── unicredit.cjs      # ЮниКредит Банк PDF
 │   │   └── ce-1c.cjs          # 1CClientBankExchange (TXT)
 │   └── analysis/
 │       ├── analyze.cjs        # KPI, очищенная выручка, аномалии, риск-оценка
