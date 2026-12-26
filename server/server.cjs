@@ -231,6 +231,10 @@ async function handleAnalyze(req, res) {
         rawText = textPages.join("\n");
         // Сканированные PDF без текстового слоя: извлекаем текст через системный Windows OCR.
         if (!rawText.trim() && ocrSupported()) {
+          const ocrPages = (meta && meta.pageCount) || 0;
+          if (ocrPages > 80) {
+            return sendJson(res, 422, { error: "Слишком много страниц для OCR: " + ocrPages + ". Разбейте файл на части до 80 страниц или загрузите выписку с текстовым слоем." });
+          }
           try {
             const o = await ocrPdf(tmp);
             textPages = o.pages;
