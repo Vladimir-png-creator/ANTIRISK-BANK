@@ -9,7 +9,7 @@
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PublicDir = Join-Path $Root 'public'
-$Version = '2.3.2'
+$Version = '2.3.3'
 $UpdateUrl = 'https://api.github.com/repos/Vladimir-png-creator/ANTIRISK-BANK/releases/latest'
 
 if ($Port -le 0) {
@@ -402,7 +402,79 @@ function Invoke-UpdateCheck {
 }
 
 function Handle-UpdateApply($stream) {
-  Send-Json $stream 200 @{ ok = $false; error = 'Автообновление в PowerShell-версии не поддерживается: скачайте новый архив с GitHub (Releases)' }
+  $tmpDir = $null
+  try {
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+    $headers = @{ 'User-Agent' = 'AntiriskBankPS/' + $Version; 'Accept' = 'application/vnd.github+json' }
+    $rel = Invoke-RestMethod -Uri $UpdateUrl -TimeoutSec 20 -Headers $headers
+    $tag = [string]$rel.tag_name
+    if (-not $tag) { Send-Json $stream 200 @{ ok = $false; error = 'В ответе GitHub нет tag_name' }; return }
+    $ver = $tag -replace '^v', ''
+    $cur = Parse-SemVer $Version
+    $rem = Parse-SemVer $ver
+    if (-not ($cur -and $rem) -or ((Compare-SemVer $rem $cur) -le 0)) {
+      Send-Json $stream 200 @{ ok = $false; error = ('Версия актуальна (' + $Version + ')') }
+      return
+    }
+    $asset = $null
+    foreach ($a in @($rel.assets)) {
+      if ($a -and ([string]$a.name -match ('^ANTIRISK-BANK-PS-' + [regex]::Escape($ver) + '\.zip$'))) { $asset = $a; break }
+    }
+    if (-not $asset) {
+      Send-Json $stream 200 @{ ok = $false; error = ('В релизе не найден архив ANTIRISK-BANK-PS-' + $ver + '.zip') }
+      return
+    }
+    $url = [string]$asset.browser_download_url
+    if (-not $url) { Send-Json $stream 200 @{ ok = $false; error = 'В релизе нет ссылки на архив' }; return }
+
+    $tmpDir = Join-Path $env:TEMP ('antirisk-update-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmpDir | Out-Null
+    $zipPath = Join-Path $tmpDir 'update.zip'
+    Invoke-WebRequest -Uri $url -OutFile $zipPath -TimeoutSec 180 -UseBasicParsing -Headers @{ 'User-Agent' = 'AntiriskBankPS/' + $Version }
+    if ($asset.size -and ((Get-Item -LiteralPath $zipPath).Length -ne [int64]$asset.size)) {
+      throw 'Размер скачанного архива не совпал с указанным в релизе'
+    }
+    $extractDir = Join-Path $tmpDir 'extract'
+    Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+
+    # Корень архива: папка с server.ps1 (АНТИРИСК-BANK-PS-x.y.z) либо сам каталог распаковки
+    $src = $null
+    if (Test-Path -LiteralPath (Join-Path $extractDir 'server.ps1')) { $src = $extractDir }
+    else {
+      $d = Get-ChildItem -LiteralPath $extractDir -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'server.ps1') } | Select-Object -First 1
+      if ($d) { $src = $d.FullName }
+    }
+    if (-not $src) { throw 'В архиве обновления нет server.ps1' }
+    if (-not (Test-Path -LiteralPath (Join-Path $src 'public\index.html'))) { throw 'В архиве обновления нет public\index.html' }
+    $newText = Get-Content -LiteralPath (Join-Path $src 'server.ps1') -Raw -Encoding UTF8
+    if ($newText.IndexOf("`$Version = '" + $ver + "'") -lt 0) { throw 'Версия в архиве не совпадает с тегом релиза' }
+
+    # Резервная копия текущих файлов в backup\<версия>, затем замена
+    $bk = Join-Path $Root ('backup\' + $Version)
+    if (-not (Test-Path -LiteralPath $bk)) { New-Item -ItemType Directory -Path $bk -Force | Out-Null }
+    foreach ($n in @('server.ps1','start.bat','start-debug.bat','start-foreground.bat','README.md')) {
+      $p = Join-Path $Root $n
+      if (Test-Path -LiteralPath $p) { Copy-Item -LiteralPath $p -Destination $bk -Force }
+    }
+    foreach ($dn in @('public','tools')) {
+      $p = Join-Path $Root $dn
+      if (Test-Path -LiteralPath $p) { Copy-Item -LiteralPath $p -Destination $bk -Recurse -Force }
+    }
+    foreach ($n in @('server.ps1','start.bat','start-debug.bat','start-foreground.bat','README.md','public','tools')) {
+      $from = Join-Path $src $n
+      if (-not (Test-Path -LiteralPath $from)) { continue }
+      $to = Join-Path $Root $n
+      if (Test-Path -LiteralPath $from -PathType Container) { Copy-Item -LiteralPath $from -Destination $to -Recurse -Force }
+      else { Copy-Item -LiteralPath $from -Destination $to -Force }
+    }
+    Send-Json $stream 200 @{ ok = $true; version = $ver; previous = $Version; note = 'Перезапустите программу: закройте окно и снова запустите start.bat' }
+  } catch {
+    $msg = $_.Exception.Message
+    if ($_.Exception.InnerException) { $msg = $_.Exception.InnerException.Message }
+    Send-Json $stream 200 @{ ok = $false; error = $msg }
+  } finally {
+    if ($tmpDir -and (Test-Path -LiteralPath $tmpDir)) { try { Remove-Item -LiteralPath $tmpDir -Recurse -Force } catch {} }
+  }
 }
 
 # ---------- Страницы ----------
