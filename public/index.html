@@ -204,6 +204,8 @@ body.report-mode .actions-bar,body.report-mode #drop{display:none!important}
 .list-row:last-child{border-bottom:0}
 .list-row>div:first-child{flex:1 1 auto;min-width:0}
 .list-row .nm{color:var(--ink);font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list-row .inn{font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#top-credit .nm,#top-debit .nm{white-space:normal;overflow:visible;text-overflow:clip;word-break:break-word}
 .list-row .amt{flex:none;color:var(--navy-700);white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums;font-size:13px}
 .bar{height:5px;border-radius:3px;background:var(--line);margin-top:6px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--blue-600)}
@@ -481,7 +483,7 @@ select.tool{background:#fff;border:1px solid #D4DDE8;color:var(--ink);border-rad
 <footer class="site-foot" id="siteFoot">
   <a class="legal-link" href="/about">Сведения о продукте</a>
   <a class="legal-link" href="/legal">Правовая информация</a>
-  <span class="site-ver">2.3.6</span>
+  <span class="site-ver">2.3.7</span>
 </footer>
 
 <div id="shutdownModal" class="modal hidden">
@@ -672,6 +674,8 @@ body{font-family:"Segoe UI",Tahoma,Arial,sans-serif;color:#16202B;background:#ff
 .list-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid #E3E9EF}
 .list-row>div:first-child{flex:1 1 auto;min-width:0}
 .list-row .nm{font-size:12px;font-weight:600;color:#16202B;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list-row .inn{font-size:10px;color:#5E6E7E;margin-top:2px}
+#top-credit .nm,#top-debit .nm{white-space:normal;overflow:visible;text-overflow:clip;word-break:break-word}
 .list-row .bar{height:6px;background:#EEF2F8;border-radius:4px;overflow:hidden;margin-top:5px}
 .list-row .bar i{display:block;height:100%;background:#256E9F}
 .list-row .amt{flex:none;font-size:12px;font-weight:700;color:#1B3A5C;white-space:nowrap}
@@ -1186,6 +1190,7 @@ function renderTops(cr, db) {
   const m = (n)=> new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0}).format(n);
   const row = (v) => `<div class="list-row">
       <div><div class="nm">${esc(v.name||'—')}</div>
+      <div class="inn">ИНН ${esc(v.inn||'—')}</div>
       <div class="bar"><i style="width:${Math.min(100, v.sharePct||0)}%"></i></div></div>
       <div class="amt">${m(v.sum)} ₽</div></div>`;
   $('#top-credit').innerHTML = cr.length ? cr.map(row).join('') : '<div class="muted">—</div>';
