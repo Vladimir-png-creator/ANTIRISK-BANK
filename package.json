@@ -1,6 +1,6 @@
 {
   "name": "bank-analyzer",
-  "version": "2.3.3",
+  "version": "2.3.4",
   "description": "Анализ банковских выписок по расчётным счетам (локальный веб-интерфейс)",
   "main": "server/server.cjs",
   "scripts": {

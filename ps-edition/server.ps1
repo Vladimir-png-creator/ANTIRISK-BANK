@@ -9,7 +9,7 @@
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PublicDir = Join-Path $Root 'public'
-$Version = '2.3.3'
+$Version = '2.3.4'
 $UpdateUrl = 'https://api.github.com/repos/Vladimir-png-creator/ANTIRISK-BANK/releases/latest'
 
 if ($Port -le 0) {
@@ -458,14 +458,21 @@ function Handle-UpdateApply($stream) {
     }
     foreach ($dn in @('public','tools')) {
       $p = Join-Path $Root $dn
-      if (Test-Path -LiteralPath $p) { Copy-Item -LiteralPath $p -Destination $bk -Recurse -Force }
+      if (Test-Path -LiteralPath $p) {
+        $bDst = Join-Path $bk $dn
+        if (Test-Path -LiteralPath $bDst) { Copy-Item -Path (Join-Path $p '*') -Destination $bDst -Recurse -Force }
+        else { Copy-Item -LiteralPath $p -Destination $bk -Recurse -Force }
+      }
     }
     foreach ($n in @('server.ps1','start.bat','start-debug.bat','start-foreground.bat','README.md','public','tools')) {
       $from = Join-Path $src $n
       if (-not (Test-Path -LiteralPath $from)) { continue }
       $to = Join-Path $Root $n
-      if (Test-Path -LiteralPath $from -PathType Container) { Copy-Item -LiteralPath $from -Destination $to -Recurse -Force }
-      else { Copy-Item -LiteralPath $from -Destination $to -Force }
+      if (Test-Path -LiteralPath $from -PathType Container) {
+        # существующую папку обновляем по содержимому: Copy-Item папки в папку создал бы вложенную
+        if (Test-Path -LiteralPath $to -PathType Container) { Copy-Item -Path (Join-Path $from '*') -Destination $to -Recurse -Force }
+        else { Copy-Item -LiteralPath $from -Destination $to -Recurse -Force }
+      } else { Copy-Item -LiteralPath $from -Destination $to -Force }
     }
     Send-Json $stream 200 @{ ok = $true; version = $ver; previous = $Version; note = 'Перезапустите программу: закройте окно и снова запустите start.bat' }
   } catch {
