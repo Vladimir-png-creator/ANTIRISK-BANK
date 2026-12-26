@@ -2678,6 +2678,8 @@ function analyze(ops, ownAccount, header) {
     cleanedRevenue: RUBS(cleanedRevenue.sum),
     cleanedRevenueOps: cleanedRevenue.ops,
     cleanedRevenueShare: sumCredit ? RUBS((cleanedRevenue.sum / sumCredit) * 100) : 0,
+    cleanedRevenueVat: RUBS(cleanedRevenue.vat),
+    cleanedRevenueDeductions: RUBS(cleanedRevenue.deductionsSum),
     cashShareInCleaned: cleanedRevenue.sum ? RUBS((cleanedRevenue.cash / cleanedRevenue.sum) * 100) : 0,
     commissions,
     noDescription: noDescriptionOps.length,
@@ -3079,8 +3081,12 @@ function analyze(ops, ownAccount, header) {
       sum: cleanedRevenue.sum,
       ops: cleanedRevenue.ops,
       cash: cleanedRevenue.cash,
-      inOps: cleanedRevenue.inOps.map((x) => ({ ...x.op, category: x.category })),
+      vat: cleanedRevenue.vat,
+      gross: cleanedRevenue.gross,
+      deductionsSum: cleanedRevenue.deductionsSum,
+      inOps: cleanedRevenue.inOps.map((x) => ({ ...x.op, category: x.category, vat: x.vat, net: x.net })),
       excludedOps: cleanedRevenue.excludedOps.map((x) => ({ ...x.op, category: x.category, reason: x.reason })),
+      deductions: cleanedRevenue.deductions.map((x) => ({ ...x.op, reason: x.reason })),
     },
   };
 }
@@ -3120,29 +3126,98 @@ function daysDiff(d1, d2) {
   return Math.round((b - a) / 86400000);
 }
 
+// Сумма НДС, выделенная в назначении платежа («В том числе НДС 22% — 452 640,16»,
+// «В т.ч. НДС (5%) 49 928,91», «НДС 10 % - 319 090,91 руб.»). Если сумма НДС
+// не указана или сказано «без НДС / НДС не облагается» — 0.
+function extractVatAmount(purpose) {
+  const s = String(purpose || "");
+  const re = /НДС/ig;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const tail = s.slice(m.index, m.index + 80);
+    if (/не облага|не предусмотр|без налог/i.test(tail.slice(0, 20))) continue;
+    const numRe = /\d[\d\s\u00A0]*(?:[.,-]\d{1,2})?/g;
+    let nm;
+    while ((nm = numRe.exec(tail)) !== null) {
+      const after = tail.slice(nm.index + nm[0].length).trimStart();
+      if (after.startsWith("%")) continue;
+      const n = parseMoneyToken(nm[0]);
+      if (n > 0) return n;
+    }
+  }
+  return 0;
+}
+
+function parseMoneyToken(tok) {
+  let t = String(tok).replace(/[\s\u00A0]/g, "").replace(",", ".").replace(/-/g, ".");
+  const parts = t.split(".");
+  if (parts.length > 1) t = parts.slice(0, -1).join("") + "." + parts[parts.length - 1];
+  const n = parseFloat(t);
+  return isFinite(n) ? n : 0;
+}
+
+// Прочие доходы (не выручка): штрафы, пени, неустойки, проценты, дивиденды,
+// субсидии, возмещение НДС, взносы в УК, продажа ОС/имущества.
+function isOtherIncome(purpose) {
+  const p = String(purpose || "");
+  if (/удерж[а-яё.]*\s*штраф/i.test(p)) return false;
+  return /(?<![а-яё])штраф|неустойк|(?<![а-яё])пен[яи](?![а-яё])|дивиденд|субсиди|(?<![а-яё])процент|возмещени[ея]\s+(?:ндс|налог)|взнос[а-яё]*\s+(?:в\s+)?уставн|вклад[а-яё]*\s+(?:в\s+)?уставн|(?<!купли-)продаж[а-яё]*\s+(?:основн|имуществ|автомобил|транспорт|оборудован)/i.test(p);
+}
+
+// Возвраты покупателям: исходящие платежи «возврат …» (кроме займов, долгов,
+// кредитов и ошибочных платежей).
+function isBuyerRefund(purpose) {
+  const p = String(purpose || "");
+  if (!/возврат|возмещени[ея]/i.test(p)) return false;
+  if (/займ|заём|кредит|долг|ошибочн/i.test(p)) return false;
+  return true;
+}
+
+// Ретро-бонусы, премии и скидки покупателям (исходящие выплаты).
+function isBuyerBonus(purpose) {
+  const p = String(purpose || "");
+  if (/страхов|заработ|работник|сотрудник|премирован/i.test(p)) return false;
+  return /выплат[а-яё]*[^.]{0,25}(?:преми|скидк|бонус)|(?:преми[яи]|скидк|бонус|ретро)[^.]{0,30}(?:покупател|клиент|заказчик|поставк|объ[её]м|товарооборот)|(?:покупател|клиент|заказчик)[^.]{0,20}(?:преми|скидк|бонус)/i.test(p);
+}
+
 function splitCleanedRevenue(ops) {
   const inOps = [];
   const excludedOps = [];
+  const deductions = [];
   for (const o of ops) {
-    if (o.direction !== "credit") continue;
+    const purpose = o.purpose || "";
+    if (o.direction !== "credit") {
+      // Возвраты покупателям и ретро-бонусы/скидки — уменьшают выручку.
+      if (o.direction === "debit" && (isBuyerRefund(purpose) || isBuyerBonus(purpose))) {
+        deductions.push({ op: o, reason: isBuyerRefund(purpose) ? "Возврат покупателю" : "Бонус/скидка покупателю" });
+      }
+      continue;
+    }
     const c = categorizeOp(o);
     // Собственные счета, займы, транзит, агентские, возвраты — не выручка.
-    const purpose = o.purpose || "";
-    const techRe = /сво[йя] (?:счет|счета)|между сво|собственн[ыо][йм].*счет|на (?:мой|наш) счет|возврат займа|предостав.*зай|(?<![а-яё])за[её]м(?![а-яё])|(?<![а-яё])займ|погашен.*займ|выдача займа|внутрибанк|межбанк|за третьих лиц|за 3-х лиц|(?<![а-яё])возврат(?![а-яё])/i;
+    const techRe = /сво[йя] (?:счет|счета)|между сво|собственн[ыо][йм].*счет|на (?:мой|наш) счет|возврат займа|предостав.*зай|(?<![а-яё])за[её]м(?![а-яё])|(?<![а-яё])займ|погашен.*займ|выдача займа|внутрибанк|межбанк|за третьих лиц|за 3-х лиц|(?<![а-яё])возврат(?![а-яё])(?!\s+покупк)/i;
     const isTech = techRe.test(purpose);
     if (isTech) {
       excludedOps.push({ op: o, category: c, reason: "Техническая операция (внутри банка / займы / транзит / возвраты)" });
       continue;
     }
+    if (isOtherIncome(purpose)) {
+      excludedOps.push({ op: o, category: c, reason: "Прочий доход (не выручка: штрафы, пени, проценты, продажа ОС и т. п.)" });
+      continue;
+    }
     if (c === "goods" || c === "ekvairing" || c === "cash") {
-      inOps.push({ op: o, category: c });
+      const vat = Math.min(extractVatAmount(purpose), o.amount || 0);
+      inOps.push({ op: o, category: c, vat, net: RUBS((o.amount || 0) - vat) });
     } else {
       excludedOps.push({ op: o, category: c, reason: "Категория не относится к выручке (не товары/услуги, не эквайринг, не наличные)" });
     }
   }
-  const sum = RUBS(inOps.reduce((a, x) => a + x.op.amount, 0));
-  const cash = RUBS(inOps.filter((x) => x.category === "cash").reduce((a, x) => a + x.op.amount, 0));
-  return { inOps, excludedOps, sum, ops: inOps.length, cash };
+  const gross = RUBS(inOps.reduce((a, x) => a + x.op.amount, 0));
+  const vat = RUBS(inOps.reduce((a, x) => a + x.vat, 0));
+  const deductionsSum = RUBS(deductions.reduce((a, x) => a + x.op.amount, 0));
+  const sum = RUBS(gross - vat - deductionsSum);
+  const cash = RUBS(inOps.filter((x) => x.category === "cash").reduce((a, x) => a + x.net, 0));
+  return { inOps, excludedOps, deductions, sum, ops: inOps.length, cash, vat, gross, deductionsSum };
 }
 
 function buildCounterpartyStats(ops) {
@@ -3282,12 +3357,12 @@ const CATEGORIES = {
 // проверяем «не буква» до/после явно: (?<![а-яё])…(?![а-яё]).
 const RULES = [
   ["ekvairing",  [/эквайринг|мерчант|торговая выручка|зачисление средств по операциям|зачисление средств торгового|зачисление средств.*операциям/i]],
-  ["taxes",      [/(?<![а-яё])налог|(?<![а-яё])фнс(?![а-яё])|казначейств|(?<![а-яё])уфк(?![а-яё])|(?<![а-яё])офк(?![а-яё])|(?<![а-яё])етс(?![а-яё])|един.?налог|страховые|страхов.*взнос|исполнительн|(?<![а-яё])одк(?![а-яё])|(?<![а-яё])сбор(?:ы|а|у|ом|е|ов)?(?![а-яё])|(?<![а-яё])(?:сфр|пфр|фомс)(?![а-яё])|спец.?счет/i]],
+  ["taxes",      [/(?<!без\s)(?<![а-яё])налог|(?<![а-яё])фнс(?![а-яё])|казначейств|(?<![а-яё])уфк(?![а-яё])|(?<![а-яё])офк(?![а-яё])|(?<![а-яё])етс(?![а-яё])|един.?налог|страховые|страхов.*взнос|исполнительн|(?<![а-яё])одк(?![а-яё])|(?<![а-яё])сбор(?:ы|а|у|ом|е|ов)?(?![а-яё])|(?<![а-яё])(?:сфр|пфр|фомс)(?![а-яё])|спец.?счет/i]],
   ["salary",     [/заработн|зарплат|оплат.*труд|заработная плата|отпускн|пособие|по реестру/i]],
   ["cash",       [/наличн|снятие|взнос наличн|прием наличн|внесение наличн|снят.*атм|выдача наличн|возврат наличн/i]],
-  ["bank",       [/^комисси|^п\s?лата за|^вознагражден.*банк|комисси.*банк|банк.*комисси|обслуж.*счет|обслуживани[ея]\s+(?:сч[её]т|расч[её]тн)|расч[её]тно-?кассов|(?<![а-яё])рко(?![а-яё])|(?<![а-яё])дбо(?![а-яё])|за ведение|^консультационн|(?<![а-яё])пен[яию](?![а-яё])|(?<![а-яё])штраф(?![а-яё])/i]],
-  ["transfers",  [/перевод|перечисл|транзит|возврат займа|предостав.*зай|(?<![а-яё])за[её]м(?![а-яё])|(?<![а-яё])займ|(?<![а-яё])кредит|собственн.*счет|между сво|погашен.*займ|выдача займа|внутрибанк|межбанк/i]],
-  ["goods",      [/оплата|за товар|за цвет|за оказанн|за услуг|по договору|по счету|аванс|поставк|аренд|за интернет|по акту|за работу|снабжен|за продукци|за материал/i]],
+  ["bank",       [/^комисси|^п\s?лата за|^вознагражден.*банк|комисси.*банк|банк.*комисси|обслуж.*счет|обслуживани[ея]\s+(?:сч[её]т|расч[её]тн)|расч[её]тно-?кассов|(?<![а-яё])рко(?![а-яё])|(?<![а-яё])дбо(?![а-яё])|за ведение|^консультационн|(?<![а-яё])пен[яию](?![а-яё])|(?<!удерж[а-яё.]*\s)(?<![а-яё])штраф(?![а-яё])/i]],
+  ["transfers",  [/перевод|перечисл|транзит|возврат займа|предостав.*зай|(?<![а-яё])за[её]м(?![а-яё])|(?<![а-яё])займ|(?<!дебет\s)(?<![а-яё])кредит|собственн.*счет|между сво|погашен.*займ|выдача займа|внутрибанк|межбанк/i]],
+  ["goods",      [/оплат|за товар|за цвет|за оказанн|за услуг|по договору|по счету|аванс|поставк|аренд|за интернет|по акту|за работу|снабжен|за продукци|за материал|сч[её]т\s*№/i]],
 ];
 
 // Порядок отображения категорий в структуре.

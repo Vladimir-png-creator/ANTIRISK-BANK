@@ -443,9 +443,10 @@ select.tool{background:#fff;border:1px solid #D4DDE8;color:var(--ink);border-rad
     </div>
 
     <div class="card">
+      <div id="rev-summary" style="margin:0 0 10px;font-size:12px;color:#4A5B6B;line-height:1.5"></div>
       <div class="rev-block" id="revInBlock">
         <div class="rev-head">
-          <div class="rev-title">Очищенная выручка</div>
+          <div class="rev-title">Очищенная выручка (по оплате, без НДС)</div>
           <div class="rev-tabs">
             <button type="button" class="tab active" data-rev="in" data-view="months">По месяцам</button>
             <button type="button" class="tab" data-rev="in" data-view="ops">По операциям</button>
@@ -466,9 +467,11 @@ select.tool{background:#fff;border:1px solid #D4DDE8;color:var(--ink);border-rad
       </div>
 
       <div style="margin-top:6px;font-size:11.5px;color:#7A8A99;line-height:1.6">
-        Очищенная выручка — поступления от продажи товаров/услуг, эквайринга и наличных,<br>
-        за вычетом технических операций (переводы между своими счетами, займы/кредиты,<br>
-возвраты, агентские и транзитные поступления).
+        Очищенная выручка (по оплате, без НДС) — поступления от основной деятельности (оплата товаров/работ/услуг,<br>
+        эквайринг, наличные) за вычетом НДС (если выделен в назначении), возвратов и бонусов покупателям,<br>
+        а также технических операций (переводы между своими счетами, займы/кредиты, агентские и транзитные поступления,<br>
+        штрафы, пени, неустойки, проценты и другие прочие доходы). Это кассовая оценка по выписке (факт поступления денег<br>
+        по деятельности), а не бухгалтерская выручка по ФСБУ 9/2025.
       </div>
     </div>
     </div>
@@ -477,7 +480,7 @@ select.tool{background:#fff;border:1px solid #D4DDE8;color:var(--ink);border-rad
 <footer class="site-foot" id="siteFoot">
   <a class="legal-link" href="/about">Сведения о продукте</a>
   <a class="legal-link" href="/legal">Правовая информация</a>
-  <span class="site-ver">2.3.5</span>
+  <span class="site-ver">2.3.6</span>
 </footer>
 
 <div id="shutdownModal" class="modal hidden">
@@ -1109,7 +1112,7 @@ function renderKpis(k) {
     `<div class="kpi"><div class="val">${k.opsCount}</div><div class="label">Операций</div></div>` +
     `<div class="kpi"><div class="val">${k.counterparties}</div><div class="label">Контрагентов</div></div>` +
     cell(po.v, po.u, 'Средняя операция', '') +
-    `<div class="kpi"><div class="val credit">${cr.v} <span class="unit">${cr.u}</span></div><div class="label">Очищенная выручка</div><div class="sub credit">${k.cleanedRevenueShare.toLocaleString('ru-RU',{maximumFractionDigits:1})}% от поступлений</div></div>`;
+    `<div class="kpi"><div class="val credit">${cr.v} <span class="unit">${cr.u}</span></div><div class="label">Очищенная выручка (без НДС)</div><div class="sub credit">${k.cleanedRevenueShare.toLocaleString('ru-RU',{maximumFractionDigits:1})}% от поступлений</div></div>`;
 }
 
 function renderConclusion(concl) {
@@ -1417,6 +1420,18 @@ let REV_DATA = { in: [], out: [] };
 
 function renderRevenueBlocks(rev) {
   REV_DATA = { in: rev && rev.inOps || [], out: rev && rev.excludedOps || [] };
+  const sumEl = $('#rev-summary');
+  if (sumEl) {
+    if (!rev) sumEl.textContent = '';
+    else {
+      const fm = (n) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(n || 0);
+      const bits = ['В выручке (с НДС): ' + fm(rev.gross) + ' ₽'];
+      if (rev.vat) bits.push('НДС: −' + fm(rev.vat) + ' ₽');
+      if (rev.deductionsSum) bits.push('возвраты/бонусы покупателям: −' + fm(rev.deductionsSum) + ' ₽');
+      bits.push('очищенная выручка: ' + fm(rev.sum) + ' ₽');
+      sumEl.textContent = bits.join(' · ');
+    }
+  }
   showRevView('in', 'months');
   showRevView('out', 'months');
   // Делегируем события вкладок одного блока
@@ -1453,7 +1468,7 @@ function revMonthsTable(ops) {
     if (!o.date) continue;
     const key = o.date.slice(3); // MM.YYYY
     months[key] = months[key] || { credit: 0, ops: 0 };
-    months[key].credit = (months[key].credit || 0) + (o.amount || 0);
+    months[key].credit = (months[key].credit || 0) + (o.net != null ? o.net : (o.amount || 0));
     months[key].ops++;
   }
   const keys = Object.keys(months).sort((a, b) => {
@@ -1465,7 +1480,7 @@ function revMonthsTable(ops) {
     const v = months[k];
     return `<tr><td>${k}</td><td class="amount pos">${m(v.credit)}</td><td>${v.ops}</td></tr>`;
   }).join('');
-  const total = ops.reduce((s, o) => s + (o.amount || 0), 0);
+  const total = ops.reduce((s, o) => s + (o.net != null ? o.net : (o.amount || 0)), 0);
   return `<div class="rows"><table><thead><tr><th>Месяц</th><th>Сумма</th><th>Операций</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td><b>Всего</b></td><td class="amount pos"><b>${m(total)}</b></td><td><b>${ops.length}</b></td></tr></tfoot></table></div>`;
 }
 
@@ -1476,7 +1491,7 @@ function revOpsTable(ops, which) {
     const reason = (which === 'out' && o.reason) ? `<div class="rev-reason">${esc(o.reason)}</div>` : '';
     return `<tr>
       <td>${o.date || ''}</td>
-      <td class="amount pos">+${m(o.amount || 0)}</td>
+      <td class="amount pos">+${m(o.net != null ? o.net : (o.amount || 0))}</td>
       <td title="${esc(o.counterparty || '')}">${esc(o.counterparty || '—')}</td>
       <td>${esc(o.counterpartyInn || '—')}</td>
       <td title="${esc(o.purpose || '')}">${esc(o.purpose || '—')}</td>
