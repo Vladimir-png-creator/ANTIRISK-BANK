@@ -9,7 +9,8 @@
 
 const RUBS = (n) => Math.round(n * 100) / 100;
 const BLOCK_START = /^(\d{2}\.\d{2}\.\d{4})\s+(\d+)\s+([\d\s\u00A0]*\d,\d{2})\s+(.+)$/;
-const CREDIT_MARKERS = [/зачислени/i, /поступлен/i, /эквайринг/i, /выручк/i, /пополн/i, /возврат/i];
+// «Для зачисления на счёт…» — это исходящие выплаты работникам, а не поступление.
+const CREDIT_MARKERS = [/(?<!для\s)зачислени/i, /поступлен/i, /эквайринг/i, /выручк/i, /пополн/i, /возврат/i];
 
 function parse(textPages, meta) {
   const lines = flatten(textPages);
@@ -97,16 +98,48 @@ function parseBlock(block, ownAccount) {
 }
 
 function extractPurpose(restLines) {
-  const out = [];
-  let started = false;
-  for (const l of restLines) {
-    const t = l.trim();
-    if (/^ИНН:|^Счёт:|^БИК:|^Банк:/i.test(t)) continue;
-    if (/^(Платежное поручение|Банковский ордер|Инкассовое поручение|Платёжный ордер|Приходный)/i.test(t)) break;
-    if (/^(Оплата|Зачисление|Взнос|Прием|Принят|Комисси|Перечисление|Единый|Возврат|Погаш|Выдача|Аренд|Заработн|Удержан|По договору|Предоставление)/i.test(t)) started = true;
-    if (started && t) out.push(t);
+  const lines = (restLines || []).map((l) => String(l || "").trim());
+  // конец назначения — строка с видом документа ("Платежное", "Банковский", ...)
+  const TERM_RE = /^(Платежное|Платёжное|Платежный|Платёжный|Банковский|Банковское|Инкассовое|Приходный)/i;
+  let end = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    if (TERM_RE.test(lines[i])) { end = i; break; }
   }
-  return out.join(" ");
+  // начало назначения — после реквизитов (ИНН/Счёт/БИК/Банк).
+  // Банк может занимать несколько строк (филиал, город, УФК) — их пропускаем.
+  let start = -1;
+  const bankIdx = lines.findIndex((t) => /^Банк:/i.test(t));
+  if (bankIdx >= 0) {
+    start = bankIdx + 1;
+    while (start < end && (isBankContinuation(lines[start]) || isCityAfterG(lines[start - 1], lines[start]))) start++;
+  } else {
+    for (let i = 0; i < end; i++) {
+      if (/^ИНН:|^Счёт:|^БИК:|^Банк:/i.test(lines[i])) start = i + 1;
+    }
+  }
+  if (start < 0) start = 0;
+  const out = [];
+  for (let i = start; i < end; i++) {
+    const t = lines[i];
+    if (!t) continue;
+    if (/^ИНН:|^Счёт:|^БИК:|^Банк:/i.test(t)) continue;
+    out.push(t);
+  }
+  return out.join(" ").trim();
+}
+
+// Город, перенесённый на отдельную строку после «…области г» («Воронеж»).
+function isCityAfterG(prev, cur) {
+  if (!prev || !cur) return false;
+  return /(^|\s)г\.?\s*$/i.test(prev) && /^[А-ЯЁ][а-яё-]+$/.test(cur);
+}
+
+// Строка-продолжение наименования банка после "Банк: ..." (перенос строки в PDF).
+function isBankContinuation(t) {
+  if (!t) return false;
+  if (/^(Платежное|Платёжное|Платежный|Платёжный|Банковский|Банковское|Инкассовое|Приходный)/i.test(t)) return false;
+  if (/^\d|^Оплата|^ОПЛАТА|^ПО\s|^по\s|^Комисси|^Возврат|^Аванс|^АВАНС|^Госпошлина|^C\d|^Перевод|^Бухгалтерск|^Оплата|^Взнос|^ЕНП/i.test(t)) return false;
+  return /(банк|банка|сбербанк|уфк|цфо|сзгу|окц|гу\s+банка|отделени|филиал|г\.?\s+[А-ЯЁа-яё]|област|кра[йя]|республик|россии)/i.test(t);
 }
 
 function isCredit(p) { return p ? CREDIT_MARKERS.some((re) => re.test(p)) : false; }

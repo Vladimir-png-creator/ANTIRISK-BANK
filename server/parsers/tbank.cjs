@@ -73,15 +73,29 @@ function parseBlock(block, ownAccount) {
   const bankM = /Банк:\s*([^\n]+)/i.exec(text);
   const bank = bankM ? clean(bankM[1]) : null;
 
-  const _tsize = Math.min(3, 300); // сумма в конце блока — последнее число с точкой
-  // Ищем сумму: последняя строка с числом, если она не про "Остаток"/"Обороты".
+  // Сумма операции — строка с числом сразу после «Дата операции: …».
+  // (Раньше бралась последняя сумма блока — ломалось, когда следом шёл «Остаток…»/следующий блок.)
   let amount = null;
-  for (let i = block.rest.length - 1; i >= 0; i--) {
-    const t = block.rest[i].trim();
-    if (!t) continue;
-    if (/^(Остаток|Обороты|Всего|Итого)/i.test(t)) continue;
-    const nums = t.match(/(\d{1,3}(?:[ \u00A0]?\d{3})*\.\d{2})/);
-    if (nums) { amount = parseAmt(nums[1]); break; }
+  const opDateIdx = block.rest.findIndex((l) => /^Дата операции\s*:/i.test(l.trim()));
+  if (opDateIdx >= 0) {
+    for (let i = opDateIdx + 1; i < block.rest.length; i++) {
+      const t = block.rest[i].trim();
+      if (!t) continue;
+      if (/^(Остаток|Обороты|Всего|Итого)/i.test(t)) break;
+      const m = /^(\d{1,3}(?:[ \u00A0]?\d{3})*\.\d{2})$/.exec(t);
+      if (m) { amount = parseAmt(m[1]); break; }
+      break;
+    }
+  }
+  // Fallback для выписок без строки «Дата операции»: последняя сумма блока.
+  if (amount == null && opDateIdx < 0) {
+    for (let i = block.rest.length - 1; i >= 0; i--) {
+      const t = block.rest[i].trim();
+      if (!t) continue;
+      if (/^(Остаток|Обороты|Всего|Итого)/i.test(t)) continue;
+      const nums = t.match(/(\d{1,3}(?:[ \u00A0]?\d{3})*\.\d{2})/);
+      if (nums) { amount = parseAmt(nums[1]); break; }
+    }
   }
   if (amount == null) return null;
 
@@ -112,12 +126,21 @@ function parseBlock(block, ownAccount) {
 }
 
 function extractContent(restLines) {
+  // Содержание операции идёт после реквизитов («К/С: …») и до «Дата операции: …»;
+  // ниже «Дата операции» — сумма, остатки, обороты и приложения к выписке (ордера/платёжки).
   const out = [];
+  const hasKs = restLines.some((l) => /^К\/С:/i.test(l.trim()));
+  let started = !hasKs;
   for (const l of restLines) {
     const t = l.trim();
     if (!t) continue;
-    if (/^(Номер|Дата|ИНН\/КПП|Счёт:|БИК:|Банк:|К\/С:|Дата операции|Остаток)/i.test(t)) continue;
+    if (/^К\/С:/i.test(t)) { started = true; continue; }
+    if (/^Дата операции\s*:/i.test(t)) break;
+    if (!started) continue;
+    if (/^(Остаток|Обороты|Итого|Всего)/i.test(t)) break;
+    if (/^(Номер|Дата|ИНН\/КПП|Счёт:|БИК:|Банк:|К\/С:)/i.test(t)) continue;
     if (/^\d{1,3}(?:[ \u00A0]?\d{3})*\.\d{2}$/.test(t)) continue; // сумма
+    if (/^\d{1,3}$/.test(t)) continue; // номер страницы
     out.push(t);
   }
   return out.join(" ");
