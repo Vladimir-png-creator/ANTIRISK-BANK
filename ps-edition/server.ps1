@@ -9,12 +9,15 @@
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PublicDir = Join-Path $Root 'public'
-$Version = '2.3.10'
+$Version = '2.3.11'
 $UpdateUrl = 'https://api.github.com/repos/Vladimir-png-creator/ANTIRISK-BANK/releases/latest'
 
 if ($Port -le 0) {
   if ($env:PORT -and ($env:PORT -match '^\d+$')) { $Port = [int]$env:PORT } else { $Port = 8090 }
 }
+# Базовый порт; фактический может оказаться больше, если базовый занят
+# (другим приложением или HTTP.sys) — сервер сам берёт следующий свободный.
+$BasePort = $Port
 
 $script:Stop = $false
 $script:WinRtReady = $false
@@ -619,14 +622,30 @@ function Handle-Client($client) {
 }
 
 # ---------- Запуск ----------
+# Автоопределение свободного порта: 8090..8109 (если 8090 занят, например,
+# платформой АНТИРИСК PLUS или службой HTTP.sys, берём следующий свободный).
+# start.bat читает фактический порт из server.port и открывает браузер по нему.
 $listener = $null
-try {
-  $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
-  $listener.Start()
-} catch {
-  Write-Host ("[start] port " + $Port + " is already in use - server not started.")
+$maxPort = $BasePort + 19
+for ($cand = $BasePort; $cand -le $maxPort; $cand++) {
+  try {
+    $l = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $cand)
+    $l.ExclusiveAddressUse = $true
+    $l.Start()
+    $listener = $l
+    $Port = $cand
+    break
+  } catch {
+    # порт занят (в т.ч. EACCES, когда его удерживает HTTP.sys) — пробуем следующий
+  }
+}
+if (-not $listener) {
+  Write-Host ("[start] ports " + $BasePort + "-" + $maxPort + " are busy - server not started.")
   exit 1
 }
+try {
+  [System.IO.File]::WriteAllText((Join-Path $Root 'server.port'), [string]$Port, [System.Text.Encoding]::ASCII)
+} catch {}
 
 Write-Host ("Bank Analyzer PS // started: http://127.0.0.1:" + $Port)
 Write-Host ("Version: " + $Version)

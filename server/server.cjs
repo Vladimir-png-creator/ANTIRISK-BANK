@@ -22,7 +22,12 @@ const { extractPeriodFromText } = require("./period-extract.cjs");
 const update = require("./update.cjs");
 
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
-const PORT = process.env.PORT || 8090;
+// Базовый порт; если он занят (другим приложением или HTTP.sys), сервер сам
+// берёт следующий свободный из диапазона BASE_PORT..BASE_PORT+19.
+const BASE_PORT = parseInt(process.env.PORT, 10) || 8090;
+const PORT_TRIES = 20;
+let PORT = BASE_PORT;
+const PORT_FILE = path.join(__dirname, "..", "server.port");
 const HOST = "127.0.0.1";
 
 const MIME = {
@@ -439,18 +444,35 @@ const server = http.createServer((req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
+// Автоопределение свободного порта: start.bat читает фактический порт из
+// server.port и открывает браузер уже по нему.
+server.on("listening", () => {
+  try {
+    fs.writeFileSync(PORT_FILE, String(PORT), "ascii");
+  } catch (_) {}
   console.log(`Bank Analyzer // started: http://${HOST}:${PORT}`);
   console.log(`PDF support: ${pdfRuntimeAvailable() ? "yes" : "NO"}`);
 });
 
 server.on("error", (err) => {
-  if (err && err.code === "EADDRINUSE") {
-    console.error("[start] port " + PORT + " is already in use - server not started.");
+  const code = err && err.code;
+  // EADDRINUSE — порт занят сокетом; EACCES на Windows — порт удерживает
+  // зарезервировавший его драйвер/служба (например, HTTP.sys на 0.0.0.0:8090).
+  const busy = code === "EADDRINUSE" || code === "EACCES";
+  if (busy && PORT < BASE_PORT + PORT_TRIES - 1) {
+    console.error("[start] port " + PORT + " is busy (" + code + "), trying " + (PORT + 1));
+    PORT += 1;
+    server.listen(PORT, HOST);
+    return;
+  }
+  if (busy) {
+    console.error("[start] ports " + BASE_PORT + "-" + (BASE_PORT + PORT_TRIES - 1) + " are busy - server not started.");
     process.exit(1);
   }
   console.error("[server] error:", err && err.message || err);
 });
+
+server.listen(PORT, HOST);
 
 // Never let the process die silently: keep it alive on unexpected errors.
 process.on("uncaughtException", (err) => {

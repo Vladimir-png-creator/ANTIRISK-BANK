@@ -1,4 +1,5 @@
 server.log
+server.port
 *.bak
 *.bak-*
 

@@ -421,10 +421,13 @@ tc('TC-87', 'Пересборка бандла из архива (резервн
   const fallback = bundleJs.includes('path.join(psRoot, "server")');
   return T(fallback, 'fallback=' + fallback);
 });
-tc('TC-88', 'Запуск при занятом порту не дублирует сервер', () => {
-  const ok1 = startRoot.includes('netstat -ano') && startRoot.includes('exit /b 3');
-  const ok2 = startPs.includes('netstat -ano') && startPs.includes('exit /b 3');
-  return T(ok1 && ok2, 'node.bat=' + ok1 + ' ps.bat=' + ok2);
+tc('TC-88', 'Запуск при занятом порту: автоподбор порта и переиспользование сервера', () => {
+  const nodeBatOk = startRoot.includes('server.port') && startRoot.includes('for /f') && startRoot.includes('curl.exe -f');
+  const psBatOk = startPs.includes('server.port') && startPs.includes('for /f') && startPs.includes('curl.exe -f');
+  const nodeSrvOk = serverJs.includes('EADDRINUSE') && serverJs.includes('EACCES') && serverJs.includes('server.port');
+  const psSrvOk = serverPs.includes('$BasePort + 19') && serverPs.includes('ExclusiveAddressUse') && serverPs.includes('server.port');
+  return T(nodeBatOk && psBatOk && nodeSrvOk && psSrvOk,
+    'node.bat=' + nodeBatOk + ' ps.bat=' + psBatOk + ' server.cjs=' + nodeSrvOk + ' server.ps1=' + psSrvOk);
 });
 
 // ---------- Итог ----------

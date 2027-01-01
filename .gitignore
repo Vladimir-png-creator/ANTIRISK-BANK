@@ -17,3 +17,6 @@ server.log
 ps-edition/server.log
 ps-edition/**/*.bak
 ps-edition/**/*.bak-*
+# Фактический порт запущенного сервера (создаётся при старте)
+server.port
+ps-edition/server.port
